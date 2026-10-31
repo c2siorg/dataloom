@@ -1,5 +1,6 @@
 import type { LogEntry } from "../../api";
 import EmptyState from "../common/EmptyState";
+import { formatTransformationDetails } from "./formatTransformationDetails";
 
 interface LogsPanelProps {
   logs: LogEntry[];
@@ -21,6 +22,9 @@ const LogsPanel = ({ logs }: LogsPanelProps) => {
               <th className="py-3 px-4 border-b border-app-border text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                 Applied
               </th>
+              <th className="py-3 px-4 border-b border-app-border text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
+                Details
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -37,11 +41,14 @@ const LogsPanel = ({ logs }: LogsPanelProps) => {
                   <td className="py-3 px-4 text-sm text-foreground">
                     {log.applied ? "Yes" : "No"}
                   </td>
+                  <td className="max-w-sm break-words py-3 px-4 text-sm text-foreground">
+                    {formatTransformationDetails(log.action_details)}
+                  </td>
                 </tr>
               ))
             ) : (
               <tr>
-                <td colSpan={3}>
+                <td colSpan={4}>
                   <EmptyState variant="inline" title="No logs available" />
                 </td>
               </tr>
