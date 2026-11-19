@@ -25,4 +25,5 @@ test("operation type constants match backend contract", () => {
   expect(ops.STANDARDIZE_DATES).toBe("standardizeDates");
   expect(ops.STANDARDIZE_CASE).toBe("standardizeCase");
   expect(ops.MATH_TRANSFORM).toBe("mathTransform");
+  expect(ops.BIN_NUMERIC).toBe("binNumeric");
 });

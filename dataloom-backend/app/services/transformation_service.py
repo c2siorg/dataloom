@@ -1730,6 +1730,175 @@ def math_transform(
     return result_df
 
 
+def bin_numeric(
+    df: pd.DataFrame,
+    column: str,
+    method: str = "equal_width",
+    bins: int = 5,
+    custom_edges: list[float] | None = None,
+    labels: list[str] | None = None,
+    include_lowest: bool = True,
+    right: bool = True,
+    output_column: str | None = None,
+) -> pd.DataFrame:
+    """Discretize and bin numeric column values into intervals or categorical labels.
+
+    Supports:
+    - ``equal_width``: Partitions range into equal-width bins.
+    - ``equal_frequency``: Partitions values into quantile-based frequency bins.
+    - ``custom``: Uses user-defined boundary edges.
+
+    Args:
+        df: Source DataFrame.
+        column: Column name to bin.
+        method: Binning method: 'equal_width', 'equal_frequency', or 'custom'.
+        bins: Number of bins for equal_width or equal_frequency (2 to 100).
+        custom_edges: Monotonically increasing bin edges for 'custom' method.
+        labels: Custom categorical labels for bins.
+        include_lowest: Whether first interval includes left edge.
+        right: Whether intervals include right boundary.
+        output_column: Destination column name. If omitted, transforms in-place.
+
+    Returns:
+        Transformed DataFrame.
+
+    Raises:
+        TransformationError: If the column is missing, non-numeric, parameters are invalid,
+            or output column collides with an existing column.
+    """
+    column_stripped = column.strip()
+    stripped_to_original = {col.strip(): col for col in df.columns}
+    if column_stripped not in stripped_to_original:
+        available = list(df.columns)
+        raise TransformationError(f"Column '{column}' not found. Available columns: {available}")
+    column = stripped_to_original[column_stripped]
+
+    valid_methods = {"equal_width", "equal_frequency", "custom"}
+    method_str = str(method).lower().strip()
+    if method_str not in valid_methods:
+        raise TransformationError(f"Unknown binning method: '{method}'. Supported methods: {sorted(valid_methods)}")
+
+    if method_str == "custom":
+        if not custom_edges or len(custom_edges) < 2:
+            raise TransformationError("custom_edges must contain at least 2 boundary values when method is 'custom'")
+        if not all(math.isfinite(edge) for edge in custom_edges):
+            raise TransformationError("custom_edges must be finite numbers (no NaN or infinity)")
+        for i in range(len(custom_edges) - 1):
+            if custom_edges[i] >= custom_edges[i + 1]:
+                raise TransformationError("custom_edges must be strictly monotonically increasing")
+        if labels is not None and len(labels) != len(custom_edges) - 1:
+            raise TransformationError(
+                f"Number of labels ({len(labels)}) must equal number of intervals ({len(custom_edges) - 1})"
+            )
+    else:
+        if custom_edges is not None:
+            raise TransformationError("custom_edges can only be specified when method is 'custom'")
+        if not isinstance(bins, int) or bins < 2 or bins > 100:
+            raise TransformationError(f"bins must be an integer between 2 and 100, got: {bins}")
+        if labels is not None and len(labels) != bins:
+            raise TransformationError(f"Number of labels ({len(labels)}) must equal bins ({bins})")
+
+    target_col = column
+    if output_column is not None:
+        out_col_clean = output_column.strip()
+        if not out_col_clean:
+            raise TransformationError("output_column must not be empty or whitespace only.")
+        if out_col_clean in stripped_to_original and out_col_clean != column_stripped:
+            raise TransformationError(
+                f"Output column '{out_col_clean}' already exists in DataFrame. Please specify a distinct output_column."
+            )
+        target_col = column if out_col_clean == column_stripped else out_col_clean
+
+    series = df[column]
+    if pd.api.types.is_bool_dtype(series):
+        raise TransformationError(f"Column '{column}' is boolean. Binning requires a numeric column.")
+    # pd.to_numeric would silently turn these into int64 nanoseconds.
+    if pd.api.types.is_datetime64_any_dtype(series) or pd.api.types.is_timedelta64_dtype(series):
+        raise TransformationError(
+            f"Column '{column}' is a datetime or duration column. Binning requires a numeric column."
+        )
+    if not pd.api.types.is_numeric_dtype(series):
+        non_null_raw = series.dropna()
+        if non_null_raw.empty and not series.empty:
+            raise TransformationError(f"Column '{column}' does not contain numeric data.")
+        try:
+            pd.to_numeric(non_null_raw, errors="raise")
+        except (ValueError, TypeError) as err:
+            raise TransformationError(
+                f"Column '{column}' is not numeric. Binning requires an integer or float column."
+            ) from err
+        series_numeric = pd.to_numeric(series, errors="coerce")
+    else:
+        series_numeric = series
+
+    non_null = series_numeric.dropna()
+    if non_null.empty:
+        result_df = df.copy()
+        result_df[target_col] = pd.Series(None, index=df.index, dtype=object)
+        return result_df
+    if np.isinf(non_null.astype(float)).any():
+        raise TransformationError(f"Column '{column}' contains infinite values. Binning requires finite numbers.")
+
+    def _cat_to_object_series(cat_s: pd.Series, use_str: bool = False) -> pd.Series:
+        return pd.Series(
+            [(str(v) if use_str else v) if pd.notna(v) else None for v in cat_s],
+            index=cat_s.index,
+            dtype=object,
+        )
+
+    if method_str == "equal_width":
+        min_val = non_null.min()
+        max_val = non_null.max()
+        if min_val == max_val:
+            val_label = labels[0] if labels is not None else f"[{min_val}]"
+            binned = pd.Series(val_label, index=series_numeric.index, dtype=object)
+            binned[series_numeric.isna()] = None
+        else:
+            cat_series = pd.cut(
+                series_numeric,
+                bins=bins,
+                labels=labels if labels is not None else False,
+                include_lowest=include_lowest,
+                right=right,
+            )
+            binned = _cat_to_object_series(cat_series, use_str=(labels is None))
+    elif method_str == "equal_frequency":
+        try:
+            cat_series = pd.qcut(
+                series_numeric,
+                q=bins,
+                labels=labels if labels is not None else False,
+                duplicates="drop",
+            )
+        except ValueError as err:
+            if (
+                "Bin labels must be one fewer than the number of bin edges" in str(err)
+                or "duplicate" in str(err).lower()
+            ):
+                raise TransformationError(
+                    "Equal frequency binning produced duplicate quantile boundaries. "
+                    "Try using fewer bins or omitting custom labels."
+                ) from err
+            raise TransformationError(f"Equal frequency binning failed: {err}") from err
+        binned = _cat_to_object_series(cat_series, use_str=(labels is None))
+    elif method_str == "custom":
+        try:
+            cat_series = pd.cut(
+                series_numeric,
+                bins=custom_edges,
+                labels=labels if labels is not None else False,
+                include_lowest=include_lowest,
+                right=right,
+            )
+        except ValueError as err:
+            raise TransformationError(f"Custom binning failed: {err}") from err
+        binned = _cat_to_object_series(cat_series, use_str=(labels is None))
+
+    result_df = df.copy()
+    result_df[target_col] = binned
+    return result_df
+
+
 def string_replace(df: pd.DataFrame, column: str, find_value: str, replace_value: str) -> pd.DataFrame:
     """Replace occurrences of a substring in a column.
 
@@ -2753,6 +2922,23 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
             d["math_transform_params"]["column"],
             d["math_transform_params"].get("func", "log"),
             d["math_transform_params"].get("output_column"),
+        ),
+        reusable=True,
+    ),
+    OperationType.binNumeric: TransformationSpec(
+        func="bin_numeric",
+        label="Bin numeric values into intervals",
+        params_field="bin_numeric_params",
+        missing_error="Bin numeric parameters required",
+        build_args=lambda d: (
+            d["bin_numeric_params"]["column"],
+            d["bin_numeric_params"].get("method", "equal_width"),
+            d["bin_numeric_params"].get("bins", 5),
+            d["bin_numeric_params"].get("custom_edges"),
+            d["bin_numeric_params"].get("labels"),
+            d["bin_numeric_params"].get("include_lowest", True),
+            d["bin_numeric_params"].get("right", True),
+            d["bin_numeric_params"].get("output_column"),
         ),
         reusable=True,
     ),
