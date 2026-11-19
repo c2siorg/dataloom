@@ -55,6 +55,7 @@ class OperationType(StrEnum):
     scaleNumeric = "scaleNumeric"
     clipNumeric = "clipNumeric"
     encodeCategorical = "encodeCategorical"
+    mathTransform = "mathTransform"
 
 
 class DropDup(StrEnum):
@@ -345,6 +346,25 @@ class EncodeCategoricalParams(BaseModel):
         return self
 
 
+class MathFunction(StrEnum):
+    """Supported mathematical transformation functions."""
+
+    log = "log"
+    log10 = "log10"
+    log1p = "log1p"
+    exp = "exp"
+    sqrt = "sqrt"
+    abs = "abs"
+
+
+class MathTransformParams(BaseModel):
+    """Parameters for applying a mathematical function to a numeric column."""
+
+    column: str
+    func: MathFunction = MathFunction.log
+    output_column: str | None = None
+
+
 class TrimWhitespaceParams(BaseModel):
     """Parameters for trimming whitespace from columns."""
 
@@ -523,6 +543,7 @@ class TransformationInput(BaseModel):
     scale_numeric_params: ScaleNumericParams | None = None
     clip_numeric_params: ClipNumericParams | None = None
     encode_categorical_params: EncodeCategoricalParams | None = None
+    math_transform_params: MathTransformParams | None = None
 
 
 class BasicQueryResponse(BaseModel):
