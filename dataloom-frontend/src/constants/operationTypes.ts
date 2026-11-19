@@ -63,3 +63,5 @@ export const CLIP_NUMERIC = "clipNumeric";
 export const ENCODE_CATEGORICAL = "encodeCategorical";
 /** Apply a mathematical function to a numeric column */
 export const MATH_TRANSFORM = "mathTransform";
+/** Numeric binning and discretization operations */
+export const BIN_NUMERIC = "binNumeric";
