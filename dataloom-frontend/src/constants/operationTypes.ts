@@ -61,3 +61,5 @@ export const SCALE_NUMERIC = "scaleNumeric";
 export const CLIP_NUMERIC = "clipNumeric";
 /** Categorical encoding operations */
 export const ENCODE_CATEGORICAL = "encodeCategorical";
+/** Apply a mathematical function to a numeric column */
+export const MATH_TRANSFORM = "mathTransform";
