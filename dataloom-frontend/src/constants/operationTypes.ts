@@ -57,3 +57,5 @@ export const HANDLE_OUTLIERS = "handleOutliers";
 export const SCALE_NUMERIC = "scaleNumeric";
 /** Clamp numeric column values within lower and/or upper bounds */
 export const CLIP_NUMERIC = "clipNumeric";
+/** Categorical encoding operations */
+export const ENCODE_CATEGORICAL = "encodeCategorical";
