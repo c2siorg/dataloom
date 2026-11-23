@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from fastapi import HTTPException
 
 from app.services.transformation_service import (
     TransformationError,
@@ -1188,6 +1189,14 @@ class TestAdvancedQuery:
         result = advanced_query(sample_df, "age * 2 > 65")
         assert len(result) == 1
         assert result.iloc[0]["name"] == "Charlie"
+
+    def test_query_small_string_repetition_evaluates(self, sample_df):
+        result = advanced_query(sample_df, 'name == "a" * 1')
+        assert len(result) == 0
+
+    def test_query_huge_string_repetition_blocked(self, sample_df):
+        with pytest.raises(HTTPException):
+            advanced_query(sample_df, 'name == "a" * 100001')
 
 
 class TestPivotTable:
