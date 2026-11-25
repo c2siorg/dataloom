@@ -581,6 +581,21 @@ def _coerce_fill_value(value):
     return value
 
 
+def _is_object_bool_column(column: pd.Series) -> bool:
+    """True for object-dtype columns whose non-null values are all booleans.
+
+    A CSV boolean column with a missing value reads as object dtype holding
+    plain Python bools, so the bool-dtype check in _coerce_custom_fill_value
+    cannot see it as boolean — the same trap _is_non_numeric_for_statistics
+    already guards for the mean/median strategies. Without this, a text
+    fill value silently rewrites the column as mixed-type strings.
+    """
+    if not pd.api.types.is_object_dtype(column.dtype):
+        return False
+    non_null = column.dropna()
+    return len(non_null) > 0 and all(isinstance(value, bool) for value in non_null)
+
+
 def _coerce_custom_fill_value(value, column: pd.Series, column_name: str, *, coerce_strings: bool = True):
     """Coerce a custom fillEmpty value to the column's dtype, or reject it.
 
@@ -606,7 +621,7 @@ def _coerce_custom_fill_value(value, column: pd.Series, column_name: str, *, coe
     dtype = column.dtype
 
     # pandas counts bool as numeric, so check it before the numeric branch.
-    if pd.api.types.is_bool_dtype(dtype):
+    if pd.api.types.is_bool_dtype(dtype) or _is_object_bool_column(column):
         if isinstance(value, bool):
             return value
         parsed = _parse_bool(value)
