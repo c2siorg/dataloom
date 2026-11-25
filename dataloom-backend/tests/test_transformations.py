@@ -785,6 +785,30 @@ class TestFillEmpty:
         with pytest.raises(TransformationError, match="boolean"):
             fill_empty(df, fill_value="5", column_index=0, strategy="custom")
 
+    def test_fill_custom_text_on_object_bool_column_raises(self):
+        # A CSV boolean column with a missing value reads as object dtype
+        # holding plain Python bools, so the bool-dtype guard never saw it:
+        # filling "abc" silently rewrote the column as [True, "abc", False].
+        df = pd.DataFrame({"flag": [True, None, False]})
+        assert str(df["flag"].dtype) == "object"
+        with pytest.raises(TransformationError, match="boolean"):
+            fill_empty(df, fill_value="abc", column_index=0, strategy="custom")
+        with pytest.raises(TransformationError, match="boolean"):
+            fill_empty(df, fill_value="5", column_index=0, strategy="custom")
+
+    def test_fill_custom_bool_token_on_object_bool_column(self):
+        # A recognised boolean token still fills, parsed to a real bool.
+        df = pd.DataFrame({"flag": [True, None, False]})
+        result = fill_empty(df, fill_value="yes", column_index=0, strategy="custom")
+        assert result["flag"].tolist() == [True, True, False]
+        assert all(isinstance(v, bool) for v in result["flag"])
+
+    def test_fill_custom_text_on_plain_object_column_still_fills(self):
+        # The object-bool detection must not over-reject genuine text columns.
+        df = pd.DataFrame({"s": ["a", None, "c"]})
+        result = fill_empty(df, fill_value="x", column_index=0, strategy="custom")
+        assert result["s"].tolist() == ["a", "x", "c"]
+
     def test_fill_custom_date_string_on_datetime_column_preserves_dtype(self):
         df = pd.DataFrame({"when": pd.to_datetime(["2024-01-01", None, "2024-01-03"])})
         result = fill_empty(df, fill_value="2024-02-01", column_index=0, strategy="custom")

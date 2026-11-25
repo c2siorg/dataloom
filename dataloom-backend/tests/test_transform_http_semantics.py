@@ -786,6 +786,37 @@ def test_transform_fill_custom_text_on_numeric_column_returns_400(client, tmp_pa
     assert "non-numeric" in response.json()["detail"]
 
 
+def test_transform_fill_custom_text_on_object_bool_column_returns_400(client, tmp_path):
+    """fillEmpty custom with a text value on a CSV boolean column with a
+    blank must be a 400: the column reads as object dtype holding Python
+    bools, so the bool-dtype guard never saw it and the old code filled it
+    with the string (HTTP 200, the column flipped to [true, "abc", false])."""
+    csv_path = tmp_path / "flags.csv"
+    with open(csv_path, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["id", "active"])
+        writer.writerow(["1", "true"])
+        writer.writerow(["2", ""])
+        writer.writerow(["3", "false"])
+    with open(csv_path, "rb") as f:
+        upload = client.post(
+            "/projects/upload",
+            files={"file": ("flags.csv", f, "text/csv")},
+            data={"projectName": "Flags", "projectDescription": "fixture"},
+        )
+    assert upload.status_code == 200, upload.text
+    pid = upload.json()["project_id"]
+    response = client.post(
+        f"/projects/{pid}/transform",
+        json={
+            "operation_type": "fillEmpty",
+            "fill_empty_params": {"index": 1, "fill_value": "abc", "strategy": "custom"},
+        },
+    )
+    assert response.status_code == 400, response.text
+    assert "boolean" in response.json()["detail"]
+
+
 def test_transform_fill_custom_list_value_returns_400(client, tmp_path):
     """A JSON array as a custom fill value reached fillna() and raised a raw
     TypeError, answered as HTTP 500. It must be a 400 instead."""
