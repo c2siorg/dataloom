@@ -10,6 +10,7 @@ from fastapi import HTTPException
 from app.utils.security import (
     prepare_formula_expression,
     prepare_query_expression,
+    resolve_upload_path,
     sanitize_filename,
     validate_query_string,
 )
@@ -252,3 +253,43 @@ class TestPrepareFormulaExpressionPowerBounds:
 
     def test_comparison_exponent_allowed_in_formula(self):
         assert prepare_formula_expression("2 ** (1 < 2)", ["x"]) == "2 ** (1 < 2)"
+
+
+class TestResolveUploadPath:
+    """Verify that resolve_upload_path confines targets inside upload_dir."""
+
+    @pytest.fixture()
+    def upload_dir(self, tmp_path, monkeypatch):
+        path = (tmp_path / "uploads").resolve()
+        monkeypatch.setattr("app.utils.security.get_settings", lambda: type("S", (), {"upload_dir": str(path)})())
+        return path
+
+    def test_valid_filename_resolves_inside_upload_dir(self, upload_dir):
+        assert resolve_upload_path("data.csv") == upload_dir / "data.csv"
+
+    def test_nested_snapshot_path_resolves_inside_upload_dir(self, upload_dir):
+        assert resolve_upload_path("snapshots/proj/snap.csv") == upload_dir / "snapshots" / "proj" / "snap.csv"
+
+    def test_parent_traversal_blocked(self, upload_dir):
+        with pytest.raises(HTTPException) as exc:
+            resolve_upload_path("../outside.csv")
+        assert exc.value.status_code == 400
+
+    def test_sibling_prefix_traversal_blocked(self, upload_dir):
+        with pytest.raises(HTTPException) as exc:
+            resolve_upload_path("../uploads_evil/secret.csv")
+        assert exc.value.status_code == 400
+
+    @pytest.mark.parametrize("filename", ["", ".", "/", "sub/.."])
+    def test_upload_dir_or_root_blocked(self, upload_dir, filename):
+        with pytest.raises(HTTPException) as exc:
+            resolve_upload_path(filename)
+        assert exc.value.status_code == 400
+
+    def test_empty_sanitized_basename_and_part_path_stay_contained(self, upload_dir):
+        sanitized = sanitize_filename("/")
+        target = resolve_upload_path(sanitized)
+        part_path = target.with_name(target.name + ".part")
+        assert target != upload_dir
+        assert target.is_relative_to(upload_dir)
+        assert part_path.is_relative_to(upload_dir)
