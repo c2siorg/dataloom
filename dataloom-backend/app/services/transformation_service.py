@@ -1311,6 +1311,16 @@ def clip_numeric(
     if pd.api.types.is_bool_dtype(series):
         raise TransformationError(f"Column '{column}' is boolean. Clamping requires a numeric column.")
     if not pd.api.types.is_numeric_dtype(series):
+        # Datetime and timedelta columns are not numeric, but pd.to_numeric
+        # converts them to nanosecond integers instead of NaN, so the
+        # coercion below would let them through and the column would come
+        # back as raw integers. Reject them here, before the coercion (the
+        # same trap _is_non_numeric_for_statistics guards for the fillEmpty
+        # mean/median strategies, and the one handleOutliers rejects).
+        if pd.api.types.is_datetime64_any_dtype(series) or pd.api.types.is_timedelta64_dtype(series):
+            raise TransformationError(
+                f"Column '{column}' is {series.dtype}. Clamping requires an integer or float column."
+            )
         non_null_series = series.dropna()
         if non_null_series.empty and not series.empty:
             raise TransformationError(f"Column '{column}' does not contain numeric data.")
