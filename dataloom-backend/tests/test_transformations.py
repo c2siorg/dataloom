@@ -22,6 +22,7 @@ from app.services.transformation_service import (
     get_column_type,
     pivot_table,
     rename_column,
+    standardize_case,
     standardize_dates,
     string_replace,
     trim_whitespace,
@@ -1528,6 +1529,121 @@ class TestTrimWhitespace:
             trim_whitespace(sample_df, "nonexistent")
 
 
+class TestStandardizeCase:
+    def test_lowercase_specific_column(self):
+        df = pd.DataFrame({"name": ["ALICE", "BoB", "charlie"], "city": ["NYC", "LA", "SF"]})
+        result = standardize_case(df, "name", "lower")
+        assert result["name"].tolist() == ["alice", "bob", "charlie"]
+        assert result["city"].tolist() == ["NYC", "LA", "SF"]
+
+    def test_uppercase_specific_column(self):
+        df = pd.DataFrame({"name": ["alice", "BoB", "CHARLIE"]})
+        result = standardize_case(df, "name", "upper")
+        assert result["name"].tolist() == ["ALICE", "BOB", "CHARLIE"]
+
+    def test_title_case_specific_column(self):
+        df = pd.DataFrame({"city": ["new york", "LOS ANGELES", "sAn fRaNcIsCo"]})
+        result = standardize_case(df, "city", "title")
+        assert result["city"].tolist() == ["New York", "Los Angeles", "San Francisco"]
+
+    def test_title_case_handles_contractions_hyphens_and_ordinals(self):
+        df = pd.DataFrame(
+            {
+                "text": [
+                    "don't stop",
+                    "ALICE'S CAFE",
+                    "rock'n'roll",
+                    "jean-luc picard",
+                    "1st place",
+                    "  hello   world  ",
+                ]
+            }
+        )
+        result = standardize_case(df, "text", "title")
+        assert result["text"].tolist() == [
+            "Don't Stop",
+            "Alice's Cafe",
+            "Rock'n'roll",
+            "Jean-Luc Picard",
+            "1st Place",
+            "  Hello   World  ",
+        ]
+
+    def test_sentence_case_specific_column(self):
+        df = pd.DataFrame(
+            {
+                "notes": [
+                    "HELLO WORLD",
+                    "first sentence. SECOND SENTENCE! third?",
+                    "  leading space HERE",
+                    "user@EXAMPLE.com",
+                ]
+            }
+        )
+        result = standardize_case(df, "notes", "sentence")
+        assert result["notes"].tolist() == [
+            "Hello world",
+            "First sentence. Second sentence! Third?",
+            "  Leading space here",
+            "User@example.com",
+        ]
+
+    def test_all_string_columns(self):
+        df = pd.DataFrame(
+            {
+                "name": ["ALICE", "bOb"],
+                "city": ["new york", "CHICAGO"],
+                "age": [30, 25],
+                "active": [True, False],
+            }
+        )
+        result = standardize_case(df, "All string columns", "title")
+        assert result["name"].tolist() == ["Alice", "Bob"]
+        assert result["city"].tolist() == ["New York", "Chicago"]
+        assert result["age"].tolist() == [30, 25]
+        assert result["active"].tolist() == [True, False]
+
+    def test_preserves_missing_values(self):
+        df = pd.DataFrame({"name": ["ALICE", None, np.nan, "BoB"]})
+        result = standardize_case(df, "name", "lower")
+        assert result["name"].iloc[0] == "alice"
+        assert pd.isna(result["name"].iloc[1])
+        assert pd.isna(result["name"].iloc[2])
+        assert result["name"].iloc[3] == "bob"
+
+    def test_all_null_column_does_not_raise(self):
+        df = pd.DataFrame({"name": [np.nan, np.nan]})
+        assert standardize_case(df, "name", "lower")["name"].isna().all()
+
+    def test_does_not_mutate_input_dataframe(self):
+        df = pd.DataFrame({"name": ["ALICE", "Bob"]})
+        _ = standardize_case(df, "name", "lower")
+        assert df["name"].tolist() == ["ALICE", "Bob"]
+
+    def test_column_not_found_raises(self, sample_df):
+        with pytest.raises(TransformationError, match="not found"):
+            standardize_case(sample_df, "nonexistent", "lower")
+
+    def test_unsupported_case_type_raises(self, sample_df):
+        with pytest.raises(TransformationError, match="Unsupported case type"):
+            standardize_case(sample_df, "name", "camel")
+
+    def test_non_text_columns_raise(self):
+        df = pd.DataFrame(
+            {
+                "int_col": [1, 2],
+                "float_col": [1.5, 2.5],
+                "bool_col": [True, False],
+                "nullable_bool": pd.Series([True, None], dtype=object),
+                "date_col": pd.to_datetime(["2026-01-01", "2026-01-02"]),
+                "timedelta_col": pd.to_timedelta(["1 days", "2 days"]),
+            }
+        )
+        for col in ["int_col", "float_col", "bool_col", "nullable_bool", "date_col", "timedelta_col"]:
+            with pytest.raises(TransformationError, match="not a text column"):
+                standardize_case(df, col, "lower")
+
+
 class TestStandardizeDates:
     def test_iso_output(self):
         df = pd.DataFrame({"d": ["2026-05-20", "2026-03-26"]})
@@ -1812,6 +1928,16 @@ class TestApplyLoggedTransformation:
             df,
             "trimWhitespace",
             {"trim_whitespace_params": {"column": "name"}},
+        )
+        assert result["name"].tolist() == ["Alice", "Bob"]
+
+    # --------------------------------------------------------- standardizeCase
+    def test_standardize_case(self):
+        df = pd.DataFrame({"name": ["ALICE", "bOb"], "age": [30, 25]})
+        result = apply_logged_transformation(
+            df,
+            "standardizeCase",
+            {"standardize_case_params": {"column": "name", "case_type": "title"}},
         )
         assert result["name"].tolist() == ["Alice", "Bob"]
 

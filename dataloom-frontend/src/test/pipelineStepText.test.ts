@@ -10,6 +10,7 @@ describe("stepLabel", () => {
     expect(stepLabel("dropDuplicate")).toBe("Drop duplicates");
     expect(stepLabel("advQueryFilter")).toBe("Advanced query");
     expect(stepLabel("dropNa")).toBe("Drop missing");
+    expect(stepLabel("standardizeCase")).toBe("Standardize case");
   });
 
   it("falls back to the raw action type when unknown", () => {
@@ -60,6 +61,14 @@ describe("stepSummary", () => {
         drop_na_params: null,
       }),
     ).toBe("all columns");
+  });
+
+  it("summarizes standardizeCase as `column → case_type`", () => {
+    const details = {
+      operation_type: "standardizeCase",
+      standardize_case_params: { column: "city", case_type: "title" },
+    };
+    expect(stepSummary("standardizeCase", details)).toBe("city → title");
   });
 
   it("returns an empty string when there is nothing legible", () => {

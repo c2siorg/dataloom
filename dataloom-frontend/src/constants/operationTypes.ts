@@ -51,6 +51,8 @@ export const ADD_FILE = "addFile";
 export const ADD_FORMULA_COLUMN = "addFormulaCol";
 /** Rewrite a date column into a single consistent format */
 export const STANDARDIZE_DATES = "standardizeDates";
+/** Convert text column values to a consistent case format */
+export const STANDARDIZE_CASE = "standardizeCase";
 /** Detect and remediate statistical outliers */
 export const HANDLE_OUTLIERS = "handleOutliers";
 /** Scale and normalize numeric column values */

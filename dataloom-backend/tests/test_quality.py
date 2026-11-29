@@ -361,8 +361,21 @@ class TestRemediations:
         issues = qs.detect_inconsistent_formats(df)
         remediations = qs.suggest_remediations(issues)
         assert len(remediations) == 1
-        assert remediations[0]["operation"] == "stringReplace"
+        assert remediations[0]["operation"] == "standardizeCase"
         assert "casing" in remediations[0]["suggestion"]
+
+    def test_casing_remediation_resolves_issue_when_applied(self):
+        """Applying standardize_case clears the inconsistent casing issue."""
+        from app.services.transformation_service import standardize_case
+
+        df = pd.DataFrame({"id": [1, 2, 3, 4], "country": ["USA", "usa", "Usa", "Canada"]})
+        before = qs.assess_quality(df)
+        assert any(r["operation"] == "standardizeCase" for r in before["remediations"])
+
+        cleaned = standardize_case(df, "country", "upper")
+        after = qs.assess_quality(cleaned)
+        assert after["issues"] == []
+        assert after["overall_score"] == 100.0
 
 
 def test_report_is_json_safe():

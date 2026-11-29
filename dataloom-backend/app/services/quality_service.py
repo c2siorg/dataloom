@@ -454,7 +454,7 @@ def suggest_remediations(issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
         elif issue.get("subtype") == "whitespace":
             suggestion, operation = f"Trim whitespace in '{column}'", "trimWhitespace"
         elif issue.get("subtype") == "casing":
-            suggestion, operation = f"Standardize casing in '{column}'", "stringReplace"
+            suggestion, operation = f"Standardize casing in '{column}'", "standardizeCase"
         else:
             suggestion, operation = f"Standardize the date format in '{column}'", "standardizeDates"
         remediations.append(

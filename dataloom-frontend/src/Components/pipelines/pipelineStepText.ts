@@ -33,6 +33,8 @@ const LABELS: Record<string, string> = {
   [OP.STRING_REPLACE]: "Replace",
   [OP.ADD_FILE]: "Add file",
   [OP.ADD_FORMULA_COLUMN]: "Formula column",
+  [OP.STANDARDIZE_DATES]: "Standardize dates",
+  [OP.STANDARDIZE_CASE]: "Standardize case",
 };
 
 /** Friendly, title-cased name for an operation (falls back to the raw type). */
@@ -102,6 +104,11 @@ export function stepSummary(actionType: string, details: Details): string {
     case OP.TRIM_WHITESPACE: {
       const p = params(details);
       return str(p?.column);
+    }
+    case OP.STANDARDIZE_CASE: {
+      const p = params(details);
+      if (!p?.column) return "";
+      return p.case_type ? `${str(p.column)} → ${str(p.case_type)}` : str(p.column);
     }
     case OP.STRING_REPLACE: {
       const p = params(details);
