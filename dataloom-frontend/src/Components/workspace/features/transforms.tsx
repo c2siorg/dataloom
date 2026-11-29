@@ -1,6 +1,7 @@
 import {
   LuArrowUpDown,
   LuCalendar,
+  LuCaseSensitive,
   LuCode,
   LuCopyMinus,
   LuDice5,
@@ -25,6 +26,7 @@ import MeltForm from "../../forms/MeltForm";
 import CastDataTypeForm from "../../forms/CastDataTypeForm";
 import TrimWhitespaceForm from "../../forms/TrimWhitespaceForm";
 import StandardizeDatesForm from "../../forms/StandardizeDatesForm";
+import StandardizeCaseForm from "../../forms/StandardizeCaseForm";
 import GroupByForm from "../../forms/GroupByForm";
 import StringReplaceForm from "../../forms/StringReplaceForm";
 import FillEmptyForm from "../../forms/FillEmptyForm";
@@ -51,6 +53,7 @@ registerFeature({
     { name: "CastDataTypeForm", title: "Cast Type", component: CastDataTypeForm },
     { name: "TrimWhitespaceForm", title: "Trim Whitespace", component: TrimWhitespaceForm },
     { name: "StandardizeDatesForm", title: "Standardize Dates", component: StandardizeDatesForm },
+    { name: "StandardizeCaseForm", title: "Standardize Case", component: StandardizeCaseForm },
     { name: "StringReplaceForm", title: "Replace", component: StringReplaceForm },
     { name: "FillEmptyForm", title: "Fill Empty", component: FillEmptyForm },
     { name: "DropNaForm", title: "Drop Missing Rows", component: DropNaForm },
@@ -204,6 +207,17 @@ registerFeature({
       disabledInPreview: true,
       activePanel: "StandardizeDatesForm",
       hover: "Rewrite a date column into a single consistent format.",
+    },
+    {
+      ribbon: "Data",
+      group: "Transform",
+      order: 12,
+      label: "Text Case",
+      icon: LuCaseSensitive,
+      action: { togglePanel: "StandardizeCaseForm" },
+      disabledInPreview: true,
+      activePanel: "StandardizeCaseForm",
+      hover: "Standardize text casing in one or all string columns.",
     },
     // Data ▸ Query
     {

@@ -28,6 +28,7 @@ const OPERATION_ACTIONS: Record<string, { panel: string; label: string }[]> = {
   trimWhitespace: [{ panel: "TrimWhitespaceForm", label: "Trim whitespace" }],
   stringReplace: [{ panel: "StringReplaceForm", label: "Replace values" }],
   standardizeDates: [{ panel: "StandardizeDatesForm", label: "Standardize dates" }],
+  standardizeCase: [{ panel: "StandardizeCaseForm", label: "Standardize case" }],
 };
 
 const SEVERITY_STYLE: Record<IssueSeverity, { label: string; dot: string; badge: string }> = {

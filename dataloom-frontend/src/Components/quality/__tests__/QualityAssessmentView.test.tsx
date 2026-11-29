@@ -174,4 +174,28 @@ describe("QualityAssessmentView – dark-mode theming", () => {
     await user.click(screen.getByRole("button", { name: "Drop rows" }));
     expect(mockOpenPanel).toHaveBeenCalledWith("DropNaForm");
   });
+
+  it("opens StandardizeCaseForm when clicking the standardizeCase remediation button", async () => {
+    const user = userEvent.setup();
+    mockOpenPanel.mockClear();
+
+    const casingReport: QualityAssessment = {
+      ...REPORT,
+      remediations: [
+        {
+          issue_type: "inconsistent_format",
+          suggestion: "Standardize casing in 'country'",
+          operation: "standardizeCase",
+          column: "country",
+        },
+      ],
+    };
+
+    render(<QualityAssessmentView assessment={casingReport} history={[]} />);
+
+    const button = screen.getByRole("button", { name: "Standardize case" });
+    await user.click(button);
+
+    expect(mockOpenPanel).toHaveBeenCalledWith("StandardizeCaseForm");
+  });
 });

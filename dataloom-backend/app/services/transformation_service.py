@@ -9,6 +9,7 @@ import keyword
 import math
 import numbers
 import operator
+import re
 import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -960,6 +961,84 @@ def trim_whitespace(df: pd.DataFrame, column: str) -> pd.DataFrame:
             raise TransformationError(f"Column '{column}' not found")
         df[column] = df[column].apply(lambda x: x.strip() if isinstance(x, str) else x)
 
+    return df
+
+
+_SENTENCE_START_RE = re.compile(r"(^\s*|[.!?]\s+)([^\W\d_])")
+_TITLE_WORD_RE = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
+
+
+def _to_title_case(value: str) -> str:
+    """Convert text to title case on word boundaries without mis-capitalizing contractions."""
+    return _TITLE_WORD_RE.sub(lambda m: m.group(0)[0].upper() + m.group(0)[1:].lower(), value)
+
+
+def _to_sentence_case(value: str) -> str:
+    """Convert text to sentence case, capitalizing the first letter of each sentence."""
+    return _SENTENCE_START_RE.sub(lambda m: m.group(1) + m.group(2).upper(), value.lower())
+
+
+_CASE_CONVERTERS: dict[str, Callable[[str], str]] = {
+    "lower": str.lower,
+    "upper": str.upper,
+    "title": _to_title_case,
+    "sentence": _to_sentence_case,
+}
+
+
+def standardize_case(df: pd.DataFrame, column: str, case_type: str) -> pd.DataFrame:
+    """Standardize text casing in one column or across all string columns.
+
+    When ``column`` is ``"All string columns"`` (matching :func:`trim_whitespace`),
+    every string/object column is converted and non-text columns are skipped
+    unchanged. When a single column is named, non-text columns raise
+    :class:`TransformationError`.
+
+    Args:
+        df: Source DataFrame.
+        column: Column name to convert, or "All string columns" to convert all
+            string/object columns.
+        case_type: One of "lower", "upper", "title", or "sentence".
+
+    Returns:
+        DataFrame with standardized text casing in the target column(s).
+
+    Raises:
+        TransformationError: If a named column is missing, is not a text column,
+            or the requested case_type is unsupported.
+    """
+    converter = _CASE_CONVERTERS.get(case_type)
+    if converter is None:
+        raise TransformationError(f"Unsupported case type: '{case_type}'")
+
+    df = df.copy()
+
+    if column == "All string columns":
+        for col in df.columns:
+            if pd.api.types.is_string_dtype(df[col]) or pd.api.types.is_object_dtype(df[col]):
+                df[col] = df[col].map(lambda x: converter(x) if isinstance(x, str) else x)
+        return df
+
+    if column not in df.columns:
+        raise TransformationError(f"Column '{column}' not found")
+
+    series = df[column]
+    if (
+        pd.api.types.is_bool_dtype(series)
+        or pd.api.types.is_datetime64_any_dtype(series)
+        or pd.api.types.is_timedelta64_dtype(series)
+        or pd.api.types.is_integer_dtype(series)
+    ):
+        raise TransformationError(f"Column '{column}' is not a text column")
+
+    non_null = series.dropna()
+    if non_null.empty:
+        return df
+
+    if pd.api.types.is_float_dtype(series) or not any(isinstance(v, str) for v in non_null):
+        raise TransformationError(f"Column '{column}' is not a text column")
+
+    df[column] = series.map(lambda x: converter(x) if isinstance(x, str) else x)
     return df
 
 
@@ -2470,6 +2549,16 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
         build_args=lambda d: (
             d["standardize_dates_params"]["column"],
             d["standardize_dates_params"]["output_format"],
+        ),
+    ),
+    OperationType.standardizeCase: TransformationSpec(
+        func="standardize_case",
+        label="Standardize text case",
+        params_field="standardize_case_params",
+        missing_error="Standardize case parameters required",
+        build_args=lambda d: (
+            d["standardize_case_params"]["column"],
+            d["standardize_case_params"]["case_type"],
         ),
     ),
     OperationType.mergeDataset: TransformationSpec(

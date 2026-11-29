@@ -49,6 +49,7 @@ class OperationType(StrEnum):
     addFile = "addFile"
     addFormulaCol = "addFormulaCol"
     standardizeDates = "standardizeDates"
+    standardizeCase = "standardizeCase"
     mergeDataset = "mergeDataset"
     handleOutliers = "handleOutliers"
     scaleNumeric = "scaleNumeric"
@@ -350,6 +351,22 @@ class TrimWhitespaceParams(BaseModel):
     column: str
 
 
+class CaseType(StrEnum):
+    """Supported text casing formats for case standardization."""
+
+    lower = "lower"
+    upper = "upper"
+    title = "title"
+    sentence = "sentence"
+
+
+class StandardizeCaseParams(BaseModel):
+    """Parameters for standardizing text casing in one or all string columns."""
+
+    column: str
+    case_type: CaseType
+
+
 class DropNaParams(BaseModel):
     """Parameters for dropping rows with missing/NaN values."""
 
@@ -501,6 +518,7 @@ class TransformationInput(BaseModel):
     string_replace_params: StringReplaceParams | None = None
     formula_col_params: FormulaColumnParams | None = None
     standardize_dates_params: StandardizeDatesParams | None = None
+    standardize_case_params: StandardizeCaseParams | None = None
     outlier_params: OutlierParams | None = None
     scale_numeric_params: ScaleNumericParams | None = None
     clip_numeric_params: ClipNumericParams | None = None
