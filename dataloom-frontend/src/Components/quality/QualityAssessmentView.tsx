@@ -10,17 +10,22 @@ import { usePanel } from "../../context/PanelContext";
 const SEVERITY_ORDER: IssueSeverity[] = ["critical", "high", "medium", "low"];
 
 /**
- * Docked form (by registered panel name) that applies each fixable operation,
- * with a clean button label. Operations without a form (review outliers, edit
- * mistyped values) get no action button.
+ * Docked form(s) (by registered panel name) that apply each fixable operation,
+ * with clean button labels. Missing-value remediations ("Fill or drop ...")
+ * expose both FillEmptyForm and DropNaForm. Operations without a form (review
+ * outliers, edit mistyped values) get no action button.
  */
-const OPERATION_ACTION: Record<string, { panel: string; label: string }> = {
-  dropDuplicate: { panel: "DropDuplicateForm", label: "Drop duplicates" },
-  fillEmpty: { panel: "FillEmptyForm", label: "Fill empty" },
-  castDataType: { panel: "CastDataTypeForm", label: "Cast type" },
-  trimWhitespace: { panel: "TrimWhitespaceForm", label: "Trim whitespace" },
-  stringReplace: { panel: "StringReplaceForm", label: "Replace values" },
-  standardizeDates: { panel: "StandardizeDatesForm", label: "Standardize dates" },
+const OPERATION_ACTIONS: Record<string, { panel: string; label: string }[]> = {
+  dropDuplicate: [{ panel: "DropDuplicateForm", label: "Drop duplicates" }],
+  fillEmpty: [
+    { panel: "FillEmptyForm", label: "Fill empty" },
+    { panel: "DropNaForm", label: "Drop rows" },
+  ],
+  dropNa: [{ panel: "DropNaForm", label: "Drop rows" }],
+  castDataType: [{ panel: "CastDataTypeForm", label: "Cast type" }],
+  trimWhitespace: [{ panel: "TrimWhitespaceForm", label: "Trim whitespace" }],
+  stringReplace: [{ panel: "StringReplaceForm", label: "Replace values" }],
+  standardizeDates: [{ panel: "StandardizeDatesForm", label: "Standardize dates" }],
 };
 
 const SEVERITY_STYLE: Record<IssueSeverity, { label: string; dot: string; badge: string }> = {
@@ -160,8 +165,8 @@ function RemediationList({ remediations }: { remediations: QualityRemediation[] 
       <ul className="space-y-1">
         {/* suggestion mirrors its issue's detail, so it is unique within an assessment */}
         {remediations.map((remediation) => {
-          const action = remediation.operation
-            ? OPERATION_ACTION[remediation.operation]
+          const actions = remediation.operation
+            ? OPERATION_ACTIONS[remediation.operation]
             : undefined;
           return (
             <li
@@ -169,14 +174,19 @@ function RemediationList({ remediations }: { remediations: QualityRemediation[] 
               className="flex items-center justify-between gap-2 rounded-md border border-app-border bg-surface px-3 py-2 text-sm text-foreground shadow-xs"
             >
               <span className="min-w-0">{remediation.suggestion}</span>
-              {action && (
-                <button
-                  type="button"
-                  onClick={() => openPanel(action.panel)}
-                  className="shrink-0 rounded-md border border-app-border px-2 py-1 text-xs font-medium text-blue-600 dark:text-blue-400 transition-colors hover:border-blue-300 dark:hover:border-blue-500 hover:bg-accent-subtle"
-                >
-                  {action.label}
-                </button>
+              {actions && actions.length > 0 && (
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {actions.map((action) => (
+                    <button
+                      key={action.panel}
+                      type="button"
+                      onClick={() => openPanel(action.panel)}
+                      className="rounded-md border border-app-border px-2 py-1 text-xs font-medium text-blue-600 dark:text-blue-400 transition-colors hover:border-blue-300 dark:hover:border-blue-500 hover:bg-accent-subtle"
+                    >
+                      {action.label}
+                    </button>
+                  ))}
+                </div>
               )}
             </li>
           );

@@ -129,6 +129,11 @@ export function stepSummary(actionType: string, details: Details): string {
       const cols = str(p?.columns);
       return cols || "all columns";
     }
+    case OP.DROP_NA: {
+      const p = params(details);
+      const cols = Array.isArray(p?.columns) ? p.columns.map(str).filter(Boolean) : [];
+      return cols.length > 0 ? cols.join(", ") : "all columns";
+    }
     case OP.ADD_FORMULA_COLUMN: {
       const p = params(details);
       if (!p) return "";
