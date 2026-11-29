@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import QualityAssessmentView from "../QualityAssessmentView";
 import type { QualityAssessment } from "../../../api/quality";
+import type { OutlierFormInitialValues } from "../../forms/transformFormProps";
 
 const mockOpenPanel = vi.fn();
 
@@ -43,6 +44,69 @@ const REPORT: QualityAssessment = {
     },
   ],
 };
+
+describe("QualityAssessmentView – outlier remediation", () => {
+  it("opens HandleOutliersForm prefilled with effective outlier_method and outlier_sensitivity from assessment", async () => {
+    const user = userEvent.setup();
+    mockOpenPanel.mockClear();
+
+    const outlierReport: QualityAssessment = {
+      ...REPORT,
+      outlier_method: "zscore",
+      outlier_sensitivity: 2.5,
+      remediations: [
+        {
+          issue_type: "outliers",
+          suggestion: "Clip or remove 3 outlier value(s) in 'age'",
+          operation: "handleOutliers",
+          column: "age",
+        },
+      ],
+    };
+
+    render(<QualityAssessmentView assessment={outlierReport} history={[]} />);
+
+    const button = screen.getByRole("button", { name: "Handle outliers" });
+    await user.click(button);
+
+    const expectedPrefill: OutlierFormInitialValues = {
+      column: "age",
+      method: "zscore",
+      sensitivity: 2.5,
+    };
+    expect(mockOpenPanel).toHaveBeenCalledWith("HandleOutliersForm", expectedPrefill);
+  });
+
+  it("prefills default IQR detector settings surfaced on initial auto-run", async () => {
+    const user = userEvent.setup();
+    mockOpenPanel.mockClear();
+
+    const autoRunReport: QualityAssessment = {
+      ...REPORT,
+      outlier_method: "iqr",
+      outlier_sensitivity: 1.5,
+      remediations: [
+        {
+          issue_type: "outliers",
+          suggestion: "Clip or remove 3 outlier value(s) in 'age'",
+          operation: "handleOutliers",
+          column: "age",
+        },
+      ],
+    };
+
+    render(<QualityAssessmentView assessment={autoRunReport} history={[]} />);
+
+    await user.click(screen.getByRole("button", { name: "Handle outliers" }));
+
+    const expectedPrefill: OutlierFormInitialValues = {
+      column: "age",
+      method: "iqr",
+      sensitivity: 1.5,
+    };
+    expect(mockOpenPanel).toHaveBeenCalledWith("HandleOutliersForm", expectedPrefill);
+  });
+});
 
 describe("QualityAssessmentView – dark-mode theming", () => {
   it("renders score cards with theme-aware surface tokens", () => {

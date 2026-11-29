@@ -754,6 +754,8 @@ class QualityAssessmentResponse(BaseModel):
     issues: list[QualityIssue]
     remediations: list[QualityRemediation]
     column_scores: dict[str, float]
+    outlier_method: OutlierMethod
+    outlier_sensitivity: float
 
 
 # --- Visualization response schemas ---

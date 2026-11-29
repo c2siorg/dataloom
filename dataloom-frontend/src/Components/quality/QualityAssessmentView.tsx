@@ -6,17 +6,19 @@ import type {
 } from "../../api/quality";
 import type { QualityRunEntry } from "../../context/QualityViewContext";
 import { usePanel } from "../../context/PanelContext";
+import type { OutlierFormInitialValues } from "../forms/transformFormProps";
 
 const SEVERITY_ORDER: IssueSeverity[] = ["critical", "high", "medium", "low"];
 
 /**
  * Docked form(s) (by registered panel name) that apply each fixable operation,
  * with clean button labels. Missing-value remediations ("Fill or drop ...")
- * expose both FillEmptyForm and DropNaForm. Operations without a form (review
- * outliers, edit mistyped values) get no action button.
+ * expose both FillEmptyForm and DropNaForm. Operations without a form (edit
+ * mistyped or pattern-violating values) get no action button.
  */
 const OPERATION_ACTIONS: Record<string, { panel: string; label: string }[]> = {
   dropDuplicate: [{ panel: "DropDuplicateForm", label: "Drop duplicates" }],
+  handleOutliers: [{ panel: "HandleOutliersForm", label: "Handle outliers" }],
   fillEmpty: [
     { panel: "FillEmptyForm", label: "Fill empty" },
     { panel: "DropNaForm", label: "Drop rows" },
@@ -154,9 +156,31 @@ function IssueList({ issues }: { issues: QualityIssue[] }) {
   );
 }
 
-function RemediationList({ remediations }: { remediations: QualityRemediation[] }) {
+function RemediationList({
+  remediations,
+  outlierMethod,
+  outlierSensitivity,
+}: {
+  remediations: QualityRemediation[];
+  outlierMethod?: QualityAssessment["outlier_method"];
+  outlierSensitivity?: QualityAssessment["outlier_sensitivity"];
+}) {
   const { openPanel } = usePanel();
   if (remediations.length === 0) return null;
+
+  const handleOpenRemediation = (remediation: QualityRemediation, panel: string) => {
+    if (remediation.operation === "handleOutliers") {
+      const prefill: OutlierFormInitialValues = {
+        ...(remediation.column ? { column: remediation.column } : {}),
+        ...(outlierMethod ? { method: outlierMethod } : {}),
+        ...(outlierSensitivity != null ? { sensitivity: outlierSensitivity } : {}),
+      };
+      openPanel(panel, prefill);
+      return;
+    }
+    openPanel(panel);
+  };
+
   return (
     <section>
       <h3 className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
@@ -180,7 +204,7 @@ function RemediationList({ remediations }: { remediations: QualityRemediation[] 
                     <button
                       key={action.panel}
                       type="button"
-                      onClick={() => openPanel(action.panel)}
+                      onClick={() => handleOpenRemediation(remediation, action.panel)}
                       className="rounded-md border border-app-border px-2 py-1 text-xs font-medium text-blue-600 dark:text-blue-400 transition-colors hover:border-blue-300 dark:hover:border-blue-500 hover:bg-accent-subtle"
                     >
                       {action.label}
@@ -230,7 +254,11 @@ export default function QualityAssessmentView({ assessment, history }: QualityAs
       <ScoreCard assessment={assessment} />
       <ColumnHealth scores={assessment.column_scores} />
       <IssueList issues={assessment.issues} />
-      <RemediationList remediations={assessment.remediations} />
+      <RemediationList
+        remediations={assessment.remediations}
+        outlierMethod={assessment.outlier_method}
+        outlierSensitivity={assessment.outlier_sensitivity}
+      />
       <HistoryStrip history={history} />
     </div>
   );

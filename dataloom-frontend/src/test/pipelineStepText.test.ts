@@ -80,3 +80,15 @@ describe("stepFailureMessage", () => {
     ).toBe("Step 2 (Drop duplicates) would fail: Column 'x' not found");
   });
 });
+
+describe("handleOutliers step text", () => {
+  it("maps handleOutliers to its friendly label and `column · method · action` summary", () => {
+    expect(stepLabel("handleOutliers")).toBe("Handle outliers");
+
+    const details = {
+      operation_type: "handleOutliers",
+      outlier_params: { column: "score", method: "iqr", action: "clip" },
+    };
+    expect(stepSummary("handleOutliers", details)).toBe("score · iqr · clip");
+  });
+});

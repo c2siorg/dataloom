@@ -49,6 +49,8 @@ export interface QualityAssessment {
   issues: QualityIssue[];
   remediations: QualityRemediation[];
   column_scores: Record<string, number>;
+  outlier_method?: OutlierMethod;
+  outlier_sensitivity?: number;
 }
 
 /**

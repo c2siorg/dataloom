@@ -20,6 +20,13 @@ export interface TransformFormProps extends PanelProps {
   onCapture?: (step: CaptureStep) => void;
 }
 
+/** Contextual prefill values handed to `HandleOutliersForm` (e.g. from Quality Assessment). */
+export type OutlierFormInitialValues = {
+  column?: string;
+  method?: "iqr" | "zscore" | "percentile";
+  sensitivity?: number;
+};
+
 /** A transform payload: the operation plus its op-specific params bag. */
 export type CapturablePayload = Record<string, unknown> & { operation_type: string };
 

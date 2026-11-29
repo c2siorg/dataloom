@@ -321,11 +321,27 @@ class TestRemediations:
         report = qs.assess_quality(df)
         assert len(report["remediations"]) == len(report["issues"])
 
-    def test_outlier_remediation_has_no_operation(self):
+    def test_outlier_remediation_maps_to_handle_outliers(self):
         df = pd.DataFrame({"v": [12, 15, 14, 13, 90, 16, 11, 14]})
         report = qs.assess_quality(df)
         outlier = next(r for r in report["remediations"] if r["issue_type"] == "outliers")
-        assert outlier["operation"] is None
+        assert outlier["operation"] == "handleOutliers"
+        assert outlier["suggestion"] == "Clip or remove 1 outlier value(s) in 'v'"
+        assert report["outlier_method"] == "iqr"
+        assert report["outlier_sensitivity"] == 1.5
+
+    def test_outlier_remediation_resolves_issue_when_applied(self):
+        """Applying handle_outliers (clip) clears the detected outlier issue."""
+        from app.services.transformation_service import handle_outliers
+
+        df = pd.DataFrame({"id": list(range(8)), "v": [12, 15, 14, 13, 90, 16, 11, 14]})
+        before = qs.assess_quality(df)
+        assert any(r["operation"] == "handleOutliers" for r in before["remediations"])
+
+        cleaned = handle_outliers(df, column="v", method="iqr", action="clip")
+        after = qs.assess_quality(cleaned)
+        assert after["issues"] == []
+        assert after["overall_score"] == 100.0
 
     def test_mostly_empty_column_remediation_is_manual(self):
         df = pd.DataFrame({"x": [1, None, None, None]})
@@ -387,6 +403,8 @@ class TestQualityEndpoint:
         assert 0 <= body["overall_score"] <= 100
         assert body["issue_count"] == len(body["issues"])
         assert len(body["remediations"]) == len(body["issues"])
+        assert body["outlier_method"] == "iqr"
+        assert body["outlier_sensitivity"] == 1.5
         # sample_csv has a duplicate row, so at least that issue exists
         assert any(i["issue_type"] == "duplicate_rows" for i in body["issues"])
 
@@ -426,6 +444,9 @@ class TestQualityEndpoint:
             json={"outlier_method": "zscore", "outlier_sensitivity": 2.5},
         )
         assert response.status_code == 200
+        body = response.json()
+        assert body["outlier_method"] == "zscore"
+        assert body["outlier_sensitivity"] == 2.5
 
     def test_invalid_method_rejected_by_schema(self, client, project_id):
         response = client.post(f"/projects/{project_id}/quality", json={"outlier_method": "magic"})

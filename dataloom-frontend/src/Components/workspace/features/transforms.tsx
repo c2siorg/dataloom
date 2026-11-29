@@ -13,6 +13,7 @@ import {
   LuReplace,
   LuScissors,
   LuSigma,
+  LuSlidersHorizontal,
   LuTable2,
 } from "react-icons/lu";
 import FilterForm from "../../forms/FilterForm";
@@ -30,6 +31,7 @@ import FillEmptyForm from "../../forms/FillEmptyForm";
 import DropNaForm from "../../forms/DropNaForm";
 import SampleRowsForm from "../../forms/SampleRowsForm";
 import FormulaColumnForm from "../../forms/FormulaColumnForm";
+import HandleOutliersForm from "../../forms/HandleOutliersForm";
 import { registerFeature } from "../featureRegistry";
 
 /**
@@ -56,6 +58,7 @@ registerFeature({
     { name: "AdvQueryFilterForm", title: "Advanced Query", component: AdvQueryFilterForm },
     { name: "PivotTableForm", title: "Pivot Table", component: PivotTableForm },
     { name: "MeltForm", title: "Melt (Unpivot)", component: MeltForm },
+    { name: "HandleOutliersForm", title: "Handle Outliers", component: HandleOutliersForm },
   ],
   menu: [
     // Data ▸ Transform
@@ -168,6 +171,17 @@ registerFeature({
       disabledInPreview: true,
       activePanel: "DropNaForm",
       hover: "Drop rows containing missing values in all or selected columns.",
+    },
+    {
+      ribbon: "Data",
+      group: "Transform",
+      order: 9.5,
+      label: "Outliers",
+      icon: LuSlidersHorizontal,
+      action: { togglePanel: "HandleOutliersForm" },
+      disabledInPreview: true,
+      activePanel: "HandleOutliersForm",
+      hover: "Detect and remediate statistical outliers in a numeric column.",
     },
     {
       ribbon: "Data",
