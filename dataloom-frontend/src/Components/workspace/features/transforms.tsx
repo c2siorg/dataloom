@@ -8,6 +8,7 @@ import {
   LuFilter,
   LuGroup,
   LuLayoutList,
+  LuListX,
   LuRefreshCw,
   LuReplace,
   LuScissors,
@@ -26,6 +27,7 @@ import StandardizeDatesForm from "../../forms/StandardizeDatesForm";
 import GroupByForm from "../../forms/GroupByForm";
 import StringReplaceForm from "../../forms/StringReplaceForm";
 import FillEmptyForm from "../../forms/FillEmptyForm";
+import DropNaForm from "../../forms/DropNaForm";
 import SampleRowsForm from "../../forms/SampleRowsForm";
 import FormulaColumnForm from "../../forms/FormulaColumnForm";
 import { registerFeature } from "../featureRegistry";
@@ -49,6 +51,7 @@ registerFeature({
     { name: "StandardizeDatesForm", title: "Standardize Dates", component: StandardizeDatesForm },
     { name: "StringReplaceForm", title: "Replace", component: StringReplaceForm },
     { name: "FillEmptyForm", title: "Fill Empty", component: FillEmptyForm },
+    { name: "DropNaForm", title: "Drop Missing Rows", component: DropNaForm },
     { name: "FormulaColumnForm", title: "Formula Column", component: FormulaColumnForm },
     { name: "AdvQueryFilterForm", title: "Advanced Query", component: AdvQueryFilterForm },
     { name: "PivotTableForm", title: "Pivot Table", component: PivotTableForm },
@@ -159,6 +162,17 @@ registerFeature({
       ribbon: "Data",
       group: "Transform",
       order: 9,
+      label: "Drop Missing",
+      icon: LuListX,
+      action: { togglePanel: "DropNaForm" },
+      disabledInPreview: true,
+      activePanel: "DropNaForm",
+      hover: "Drop rows containing missing values in all or selected columns.",
+    },
+    {
+      ribbon: "Data",
+      group: "Transform",
+      order: 10,
       label: "Formula",
       icon: LuSigma,
       action: { togglePanel: "FormulaColumnForm" },
@@ -169,7 +183,7 @@ registerFeature({
     {
       ribbon: "Data",
       group: "Transform",
-      order: 10,
+      order: 11,
       label: "Std Dates",
       icon: LuCalendar,
       action: { togglePanel: "StandardizeDatesForm" },

@@ -1,12 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import QualityAssessmentView from "../QualityAssessmentView";
 import type { QualityAssessment } from "../../../api/quality";
+
+const mockOpenPanel = vi.fn();
 
 // QualityAssessmentView calls usePanel → provide a minimal stub so the component
 // renders without the full PanelContext tree.
 vi.mock("../../../context/PanelContext", () => ({
-  usePanel: () => ({ openPanel: vi.fn() }),
+  usePanel: () => ({ openPanel: mockOpenPanel }),
 }));
 
 const REPORT: QualityAssessment = {
@@ -68,5 +71,43 @@ describe("QualityAssessmentView – dark-mode theming", () => {
     headings.forEach((heading) => {
       expect(heading.className).toContain("text-muted-foreground");
     });
+  });
+
+  it("renders both Fill empty and Drop rows buttons for missing-value remediations", async () => {
+    const user = userEvent.setup();
+    mockOpenPanel.mockClear();
+
+    render(<QualityAssessmentView assessment={REPORT} history={[]} />);
+
+    const fillButton = screen.getByRole("button", { name: "Fill empty" });
+    const dropButton = screen.getByRole("button", { name: "Drop rows" });
+
+    await user.click(fillButton);
+    expect(mockOpenPanel).toHaveBeenCalledWith("FillEmptyForm");
+
+    await user.click(dropButton);
+    expect(mockOpenPanel).toHaveBeenCalledWith("DropNaForm");
+  });
+
+  it("opens DropNaForm when a remediation directly specifies dropNa", async () => {
+    const user = userEvent.setup();
+    mockOpenPanel.mockClear();
+
+    const dropNaReport: QualityAssessment = {
+      ...REPORT,
+      remediations: [
+        {
+          issue_type: "missing_values",
+          suggestion: "Drop missing rows in name",
+          operation: "dropNa",
+          column: "name",
+        },
+      ],
+    };
+
+    render(<QualityAssessmentView assessment={dropNaReport} history={[]} />);
+
+    await user.click(screen.getByRole("button", { name: "Drop rows" }));
+    expect(mockOpenPanel).toHaveBeenCalledWith("DropNaForm");
   });
 });

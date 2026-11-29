@@ -9,6 +9,7 @@ describe("stepLabel", () => {
   it("maps known operations to friendly names", () => {
     expect(stepLabel("dropDuplicate")).toBe("Drop duplicates");
     expect(stepLabel("advQueryFilter")).toBe("Advanced query");
+    expect(stepLabel("dropNa")).toBe("Drop missing");
   });
 
   it("falls back to the raw action type when unknown", () => {
@@ -44,6 +45,21 @@ describe("stepSummary", () => {
       cast_data_type_params: { column: "price", target_type: "float" },
     };
     expect(stepSummary("castDataType", details)).toBe("price → float");
+  });
+
+  it("summarizes dropNa for selected columns and all columns", () => {
+    expect(
+      stepSummary("dropNa", {
+        operation_type: "dropNa",
+        drop_na_params: { columns: ["age", "email"] },
+      }),
+    ).toBe("age, email");
+    expect(
+      stepSummary("dropNa", {
+        operation_type: "dropNa",
+        drop_na_params: null,
+      }),
+    ).toBe("all columns");
   });
 
   it("returns an empty string when there is nothing legible", () => {

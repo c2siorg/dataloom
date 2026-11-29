@@ -38,7 +38,7 @@ def _dispatch_transform(df, transformation_input):
         raise HTTPException(status_code=400, detail=f"Unsupported operation: {op}")
 
     details = transformation_input.dict()
-    if spec.params_field is not None and details.get(spec.params_field) is None:
+    if spec.params_field is not None and spec.missing_error is not None and details.get(spec.params_field) is None:
         raise HTTPException(status_code=400, detail=spec.missing_error)
 
     func = ts.resolve_transformation(spec.func)
