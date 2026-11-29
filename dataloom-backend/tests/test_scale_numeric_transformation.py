@@ -282,6 +282,20 @@ class TestValidationAndGuardrails:
         assert np.allclose(result["val"], [0.0, 0.5, 1.0])
         assert result["other"].iloc[1] == float("inf")
 
+    def test_datetime_column_rejected(self):
+        """Datetime column is rejected instead of being scaled as nanosecond counts."""
+        df = pd.DataFrame({"when": pd.to_datetime(["2024-01-01", "2024-06-15", "2025-03-20"])})
+        with pytest.raises(TransformationError, match="is datetime64"):
+            scale_numeric(df, column="when")
+        assert pd.api.types.is_datetime64_any_dtype(df["when"])
+
+    def test_timedelta_column_rejected(self):
+        """Timedelta column is rejected instead of being scaled as nanosecond counts."""
+        df = pd.DataFrame({"dur": pd.to_timedelta(["1 days", "2 days", "3 days"])})
+        with pytest.raises(TransformationError, match="is timedelta64"):
+            scale_numeric(df, column="dur")
+        assert pd.api.types.is_timedelta64_dtype(df["dur"])
+
     def test_invalid_scaling_method_raises_error(self, sample_numeric_df):
         """Unsupported scaling algorithm name raises TransformationError with supported methods."""
         with pytest.raises(TransformationError, match="Unknown scaling method"):
