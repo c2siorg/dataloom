@@ -428,7 +428,7 @@ def suggest_remediations(issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     Where the fix is an existing transformation, ``operation`` names its
     OperationType so the frontend can wire the suggestion to the transform flow;
-    it is None where a human has to judge (outliers) or edit values.
+    it is None where a human has to edit mistyped or pattern-violating values.
     """
     remediations = []
     for issue in issues:
@@ -444,7 +444,7 @@ def suggest_remediations(issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
         elif issue_type == "missing_values":
             suggestion, operation = f"Fill or drop {count} missing value(s) in '{column}'", "fillEmpty"
         elif issue_type == "outliers":
-            suggestion, operation = f"Review {count} outlier value(s) in '{column}'", None
+            suggestion, operation = f"Clip or remove {count} outlier value(s) in '{column}'", "handleOutliers"
         elif issue_type == "type_mismatch" and issue["severity"] == "medium":
             suggestion, operation = f"Cast column '{column}' to its proper type", "castDataType"
         elif issue_type == "type_mismatch":
@@ -514,7 +514,8 @@ def assess_quality(
             None uses the method's conventional default.
 
     Returns:
-        ``{overall_score, issue_count, issues, remediations, column_scores}``.
+        ``{overall_score, issue_count, issues, remediations, column_scores,
+        outlier_method, outlier_sensitivity}``.
 
     Raises:
         ValueError: On an unknown outlier method or invalid pattern rule.
@@ -527,6 +528,11 @@ def assess_quality(
         *validate_patterns(df, rules or []),
         *detect_inconsistent_formats(df),
     ]
+    effective_sensitivity = (
+        outlier_sensitivity
+        if outlier_sensitivity is not None
+        else (DEFAULT_IQR_SENSITIVITY if outlier_method == "iqr" else DEFAULT_ZSCORE_SENSITIVITY)
+    )
     severity_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
     issues.sort(key=lambda i: severity_rank[i["severity"]])
     return {
@@ -535,4 +541,6 @@ def assess_quality(
         "issues": issues,
         "remediations": suggest_remediations(issues),
         "column_scores": _column_scores(issues, df),
+        "outlier_method": outlier_method,
+        "outlier_sensitivity": effective_sensitivity,
     }

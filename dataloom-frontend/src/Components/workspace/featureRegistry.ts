@@ -17,6 +17,8 @@ import { registerTabType, type TabComponentProps } from "./TabRegistry";
 export interface PanelProps {
   projectId: string;
   onClose: () => void;
+  /** Optional initial values handed in when opened from a contextual action (e.g. quality remediation). */
+  initialValues?: Record<string, unknown>;
 }
 
 /** A docked side-panel contribution (e.g. a transform form, the chart builder). */

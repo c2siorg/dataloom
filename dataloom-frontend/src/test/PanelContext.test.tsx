@@ -35,4 +35,28 @@ describe("PanelContext", () => {
     act(() => result.current.togglePanel("Checkpoints"));
     expect(result.current.activePanel).toBe("Checkpoints");
   });
+
+  it("openPanel stores optional panelProps and clears them on close or toggle", () => {
+    const { result } = renderHook(() => usePanel(), { wrapper: PanelProvider });
+    act(() =>
+      result.current.openPanel("HandleOutliersForm", {
+        column: "score",
+        method: "zscore",
+        sensitivity: 2.5,
+      }),
+    );
+    expect(result.current.activePanel).toBe("HandleOutliersForm");
+    expect(result.current.panelProps).toEqual({
+      column: "score",
+      method: "zscore",
+      sensitivity: 2.5,
+    });
+
+    act(() => result.current.togglePanel("FilterForm"));
+    expect(result.current.panelProps).toBeUndefined();
+
+    act(() => result.current.openPanel("HandleOutliersForm", { column: "price" }));
+    act(() => result.current.closePanel());
+    expect(result.current.panelProps).toBeUndefined();
+  });
 });

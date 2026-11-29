@@ -19,6 +19,7 @@ const LABELS: Record<string, string> = {
   [OP.ADD_COLUMN]: "Add column",
   [OP.DELETE_COLUMN]: "Delete column",
   [OP.FILL_EMPTY]: "Fill empty",
+  [OP.HANDLE_OUTLIERS]: "Handle outliers",
   [OP.DROP_DUPLICATE]: "Drop duplicates",
   [OP.ADV_QUERY_FILTER]: "Advanced query",
   [OP.PIVOT_TABLES]: "Pivot table",
@@ -144,6 +145,11 @@ export function stepSummary(actionType: string, details: Details): string {
     case OP.FILL_EMPTY: {
       const p = params(details);
       return p?.strategy ? str(p.strategy) : "";
+    }
+    case OP.HANDLE_OUTLIERS: {
+      const p = params(details);
+      if (!p?.column) return "";
+      return [str(p.column), str(p.method), str(p.action)].filter(Boolean).join(" · ");
     }
     default:
       return "";

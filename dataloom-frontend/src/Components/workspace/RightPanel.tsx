@@ -14,7 +14,7 @@ interface RightPanelProps {
  * onClose performs panel cleanup before closing the panel.
  */
 const RightPanel = ({ projectId }: RightPanelProps) => {
-  const { activePanel, closePanel } = usePanel();
+  const { activePanel, panelProps, closePanel } = usePanel();
   const { isPreviewMode, cancelPreview } = useProjectContext();
 
   const panel = activePanel ? getPanel(activePanel) : undefined;
@@ -32,7 +32,7 @@ const RightPanel = ({ projectId }: RightPanelProps) => {
 
   return (
     <SidePanel title={title} onClose={pinned ? undefined : handleClose}>
-      <Component projectId={projectId} onClose={closePanel} />
+      <Component projectId={projectId} onClose={closePanel} initialValues={panelProps} />
     </SidePanel>
   );
 };
