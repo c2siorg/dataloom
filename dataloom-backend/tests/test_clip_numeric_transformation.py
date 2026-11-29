@@ -146,6 +146,20 @@ class TestGuardrailsAndEdgeCases:
         with pytest.raises(TransformationError, match="is boolean"):
             clip_numeric(df, column="flag", lower=0.0)
 
+    def test_datetime_column_rejected(self):
+        """Verify a datetime column is rejected instead of being clipped as nanosecond integers."""
+        df = pd.DataFrame({"when": pd.to_datetime(["2024-01-01", "2024-06-15", "2025-03-20"])})
+        with pytest.raises(TransformationError, match="is datetime64"):
+            clip_numeric(df, column="when", lower=0.0)
+        assert pd.api.types.is_datetime64_any_dtype(df["when"])
+
+    def test_timedelta_column_rejected(self):
+        """Verify a timedelta column is rejected instead of being clipped as nanosecond integers."""
+        df = pd.DataFrame({"dur": pd.to_timedelta(["1 days", "2 days", "3 days"])})
+        with pytest.raises(TransformationError, match="is timedelta64"):
+            clip_numeric(df, column="dur", lower=0.0)
+        assert pd.api.types.is_timedelta64_dtype(df["dur"])
+
     def test_non_numeric_string_column_rejected(self):
         """Verify non-numeric text column is rejected with informative error."""
         df = pd.DataFrame({"text": ["apple", "banana"]})
