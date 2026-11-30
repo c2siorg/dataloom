@@ -953,6 +953,37 @@ class TestFillEmpty:
         with pytest.raises(TransformationError, match="Cannot compute median on non-numeric column"):
             fill_empty(df, column_index=0, strategy="median")
 
+    def test_fill_mean_timedelta_column_raises(self):
+        # Timedelta columns slip through the same to_numeric guard as
+        # datetimes: pandas converts them to nanosecond integers, and a
+        # null (NaT) counts as the int64 minimum, so the "mean" of
+        # [1 day, null, 3 days] came out as -3.07e18 — a garbage float
+        # written back into the duration column.
+        df = pd.DataFrame({"dur": pd.to_timedelta(["1 days", None, "3 days"])})
+        with pytest.raises(TransformationError, match="Cannot compute mean on non-numeric column"):
+            fill_empty(df, column_index=0, strategy="mean")
+
+    def test_fill_median_timedelta_column_raises(self):
+        # Median has the same hole: it filled the null with 86400000000.0
+        # (one day in nanoseconds, as a float) instead of a Timedelta.
+        df = pd.DataFrame({"dur": pd.to_timedelta(["1 days", None, "3 days"])})
+        with pytest.raises(TransformationError, match="Cannot compute median on non-numeric column"):
+            fill_empty(df, column_index=0, strategy="median")
+
+    def test_fill_custom_timedelta_column_still_works(self):
+        # Only the numeric statistics are rejected: a custom fill on a
+        # timedelta column fills a real Timedelta and must keep working.
+        df = pd.DataFrame({"dur": pd.to_timedelta(["1 days", None, "3 days"])})
+        result = fill_empty(df, fill_value="2 days", column_index=0, strategy="custom")
+        assert result["dur"].tolist() == list(pd.to_timedelta(["1 days", "2 days", "3 days"]))
+
+    def test_fill_mode_timedelta_column_still_works(self):
+        # Mode on a timedelta column fills a real Timedelta and must keep
+        # working, like mode on a datetime column.
+        df = pd.DataFrame({"dur": pd.to_timedelta(["1 days", None, "1 days"])})
+        result = fill_empty(df, column_index=0, strategy="mode")
+        assert result["dur"].tolist() == list(pd.to_timedelta(["1 days", "1 days", "1 days"]))
+
     def test_fill_mode_datetime_column_still_works(self):
         # Only the numeric statistics are rejected: mode on a datetime
         # column fills a real date and must keep working.
