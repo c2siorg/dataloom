@@ -43,14 +43,15 @@ def post_nan_payload(client, project_id, payload):
 @pytest.mark.parametrize(
     "payload",
     [
-        {"operation_type": "handleOutliers",
-         "outlier_params": {"column": "Total", "method": "iqr", "action": "clip",
-                             "sensitivity": float("nan")}},
-        {"operation_type": "handleOutliers",
-         "outlier_params": {"column": "Total", "method": "iqr", "action": "clip",
-                             "lower_percentile": float("nan")}},
-        {"operation_type": "clipNumeric",
-         "clip_numeric_params": {"column": "Total", "lower": float("nan")}},
+        {
+            "operation_type": "handleOutliers",
+            "outlier_params": {"column": "Total", "method": "iqr", "action": "clip", "sensitivity": float("nan")},
+        },
+        {
+            "operation_type": "handleOutliers",
+            "outlier_params": {"column": "Total", "method": "iqr", "action": "clip", "lower_percentile": float("nan")},
+        },
+        {"operation_type": "clipNumeric", "clip_numeric_params": {"column": "Total", "lower": float("nan")}},
     ],
 )
 def test_nan_params_return_422_not_500(client, numeric_project, payload):
@@ -65,8 +66,9 @@ def test_valid_sensitivity_still_works(client, numeric_project):
     resp = client.post(
         f"/projects/{numeric_project}/transform",
         params={"preview": "true"},
-        json={"operation_type": "handleOutliers",
-              "outlier_params": {"column": "Total", "method": "iqr", "action": "clip",
-                                  "sensitivity": 1.5}},
+        json={
+            "operation_type": "handleOutliers",
+            "outlier_params": {"column": "Total", "method": "iqr", "action": "clip", "sensitivity": 1.5},
+        },
     )
     assert resp.status_code == 200
