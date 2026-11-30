@@ -25,16 +25,21 @@ const MeltForm = ({ projectId, onClose, onCapture }: TransformFormProps) => {
   });
 
   useEffect(() => {
+    let cancelled = false;
     const fetchProjectDetails = async () => {
       try {
         const data = await getProjectDetails(projectId);
-        setColumns(data.columns || []);
+        if (!cancelled) setColumns(data.columns || []);
       } catch (err) {
+        if (cancelled) return;
         console.error("Error fetching columns:", err);
         setError("Failed to load dataset columns. Please close and reopen the form.");
       }
     };
     fetchProjectDetails();
+    return () => {
+      cancelled = true;
+    };
   }, [projectId]);
 
   const handleCancel = () => {

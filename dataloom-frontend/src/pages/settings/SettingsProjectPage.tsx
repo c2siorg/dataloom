@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { deleteProject } from "../../api";
 import { getProjectMeta, updateProject } from "../../api/projects";
@@ -25,24 +25,31 @@ export default function SettingsProjectPage() {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deletingProject, setDeletingProject] = useState(false);
 
-  const fetchProject = useCallback(async () => {
-    if (!projectId) return;
-    try {
-      const data = (await getProjectMeta(projectId)) as Project;
-      setProject(data);
-      setName(data.name || "");
-      setDescription(data.description || "");
-    } catch (error) {
-      console.error("Error fetching project:", error);
-      showToast("Failed to load project.", "error");
-    } finally {
-      setLoading(false);
-    }
-  }, [projectId, showToast]);
-
   useEffect(() => {
-    fetchProject();
-  }, [fetchProject]);
+    if (!projectId) return;
+
+    let cancelled = false;
+    const fetchProject = async () => {
+      try {
+        const data = (await getProjectMeta(projectId)) as Project;
+        if (cancelled) return;
+        setProject(data);
+        setName(data.name || "");
+        setDescription(data.description || "");
+      } catch (error) {
+        if (cancelled) return;
+        console.error("Error fetching project:", error);
+        showToast("Failed to load project.", "error");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    void fetchProject();
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, showToast]);
 
   const handleSave = async (field: "name" | "description") => {
     const isName = field === "name";

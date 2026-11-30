@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   type ReactNode,
 } from "react";
 import { getProjectDetails, type CellValue, type TransformationInput } from "../api";
@@ -112,6 +113,8 @@ export function useProjectContext() {
  */
 export function ProjectProvider({ children }: { children: ReactNode }) {
   const [projectId, setProjectId] = useState<string | null>(null);
+  const selectedProjectIdRef = useRef<string | null>(null);
+  const refreshSequenceRef = useRef(0);
   const [projectName, setProjectName] = useState("");
   const [columns, setColumns] = useState<string[]>([]);
   const [rows, setRows] = useState<CellValue[][]>([]);
@@ -194,10 +197,21 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       const fetchPage = targetPage || page;
       const targetSize = preferredSize || pageSize;
       if (!targetId) return;
+
+      if (selectedProjectIdRef.current && selectedProjectIdRef.current !== targetId) return;
+
+      const requestSequence = ++refreshSequenceRef.current;
+      const isCurrentRequest = () =>
+        requestSequence === refreshSequenceRef.current &&
+        (!selectedProjectIdRef.current || selectedProjectIdRef.current === targetId);
+
       setLoading(true);
       setError(null);
       try {
         const data = await getProjectDetails(targetId, fetchPage, targetSize);
+        if (!isCurrentRequest()) return;
+
+        selectedProjectIdRef.current = data.project_id;
         setProjectId(data.project_id);
         setProjectName(data.filename);
         setColumns(data.columns);
@@ -208,10 +222,12 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         setPage(data.page);
         setPageSize(data.page_size);
       } catch (err) {
+        if (!isCurrentRequest()) return;
+
         const apiError = err as { response?: { data?: { detail?: string } }; message?: string };
         setError(apiError.response?.data?.detail || apiError.message || null);
       } finally {
-        setLoading(false);
+        if (isCurrentRequest()) setLoading(false);
       }
     },
     [projectId, page, pageSize],
@@ -244,6 +260,11 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   );
 
   const setProjectInfo = useCallback((id: string | null, name?: string) => {
+    if (selectedProjectIdRef.current !== id) {
+      selectedProjectIdRef.current = id;
+      refreshSequenceRef.current += 1;
+      setLoading(false);
+    }
     setProjectId(id);
     setProjectName(name || "");
   }, []);

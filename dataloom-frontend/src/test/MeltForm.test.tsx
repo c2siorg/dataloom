@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import MeltForm from "../Components/forms/MeltForm";
@@ -54,6 +54,14 @@ const mockGetProjectDetails = getProjectDetails as unknown as Mock;
 const mockEnterPreviewMode = vi.fn();
 const mockCancelPreview = vi.fn();
 const mockHandleSave = vi.fn();
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise;
+  });
+  return { promise, resolve };
+}
 
 const renderForm = async ({
   isPreviewMode = false,
@@ -125,6 +133,43 @@ describe("MeltForm", () => {
         name: "Cancel",
       }),
     ).toBeInTheDocument();
+  });
+
+  it("does not let an earlier project's columns overwrite the current project's options", async () => {
+    const projectA = deferred<{ columns: string[] }>();
+    const projectB = deferred<{ columns: string[] }>();
+    mockGetProjectDetails.mockImplementation((projectId: string) =>
+      projectId === "project-A" ? projectA.promise : projectB.promise,
+    );
+    mockUseProjectContext.mockReturnValue({
+      pageSize: 50,
+      isPreviewMode: false,
+      enterPreviewMode: mockEnterPreviewMode,
+      cancelPreview: mockCancelPreview,
+    });
+    mockUsePreviewSave.mockReturnValue({ saving: false, handleSave: mockHandleSave });
+
+    const view = render(<MeltForm projectId="project-A" onClose={vi.fn()} />);
+    view.rerender(<MeltForm projectId="project-B" onClose={vi.fn()} />);
+
+    await act(async () => {
+      projectB.resolve({ columns: ["B column"] });
+      await projectB.promise;
+    });
+    await waitFor(() => {
+      expect(screen.getAllByRole("option").map((option) => option.textContent)).toContain(
+        "B column",
+      );
+    });
+
+    await act(async () => {
+      projectA.resolve({ columns: ["A column"] });
+      await projectA.promise;
+    });
+
+    const options = screen.getAllByRole("option").map((option) => option.textContent);
+    expect(options).toContain("B column");
+    expect(options).not.toContain("A column");
   });
 
   it("shows an error if fetching columns fails", async () => {
