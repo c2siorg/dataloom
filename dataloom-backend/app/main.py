@@ -171,6 +171,7 @@ async def json_safe_validation_handler(request: Request, exc: RequestValidationE
             err["ctx"] = _json_safe(err["ctx"])
     return JSONResponse(status_code=422, content={"detail": errors})
 
+
 app.include_router(auth.router, prefix="/auth", tags=["auth"])
 app.include_router(projects.router, prefix="/projects", tags=["projects"])
 app.include_router(transformations.router, prefix="/projects", tags=["transformations"])
