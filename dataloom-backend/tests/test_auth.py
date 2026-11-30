@@ -510,18 +510,21 @@ def test_rate_limit_http_429(anon_client, monkeypatch):
     assert retry_after > 0
 
 
-def test_signup_race_returns_409_not_500(client):
-    """Concurrent signups with the same email must never produce a 500 (#TOCTOU)."""
-    import concurrent.futures
+def test_signup_race_returns_409_not_500(anon_client, db, monkeypatch):
+    """A signup that loses the TOCTOU race gets 409, not 500.
+
+    Simulates the race deterministically: the existence check misses a user
+    that a concurrent request has already committed, so the insert hits the
+    unique constraint. Real threads can't do this here, because every test
+    request shares one Session and one SQLite connection.
+    """
+    from app.services import auth_service
 
     payload = {"email": "race-toc@example.com", "password": "Str0ngPass!123"}
+    assert anon_client.post("/auth/signup", json=payload).status_code == 201
 
-    def signup(_):
-        return client.post("/auth/signup", json=payload).status_code
+    monkeypatch.setattr(auth_service, "get_user_by_email", lambda *_: None)
+    response = anon_client.post("/auth/signup", json=payload)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-        codes = list(pool.map(signup, range(8)))
-
-    assert 500 not in codes
-    assert codes.count(201) == 1
-    assert codes.count(409) == len(codes) - 1
+    assert response.status_code == 409
+    assert db.query(models.User).filter(models.User.email == payload["email"]).count() == 1
