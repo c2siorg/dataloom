@@ -825,6 +825,44 @@ def test_transform_fill_mean_on_datetime_column_returns_400(client, tmp_path):
     assert "non-numeric" in response.json()["detail"]
 
 
+def test_transform_fill_mean_on_timedelta_column_returns_400(client, tmp_path):
+    """fillEmpty mean on a timedelta column must not silently write a
+    nanosecond count into it: a Parquet duration column with one empty
+    cell keeps its timedelta dtype through the upload round-trip, and
+    the old to_numeric guard let it through (HTTP 200, the missing
+    duration became -3.07e18 and the column flipped to mixed types).
+    Median has the same hole (86400000000.0, one day in nanoseconds)."""
+    import io
+
+    import pandas as pd
+
+    buf = io.BytesIO()
+    pd.DataFrame({"dur": pd.to_timedelta(["2 days", None, "3 days"]), "v": [1, 2, 3]}).to_parquet(buf, index=False)
+    buf.seek(0)
+    upload = client.post(
+        "/projects/upload",
+        files={"file": ("spans.parquet", buf, "application/octet-stream")},
+        data={"projectName": "Spans", "projectDescription": "fixture"},
+    )
+    assert upload.status_code == 200, upload.text
+    pid = upload.json()["project_id"]
+    for strategy in ("mean", "median"):
+        response = client.post(
+            f"/projects/{pid}/transform",
+            json={
+                "operation_type": "fillEmpty",
+                "fill_empty_params": {"index": 0, "strategy": strategy},
+            },
+        )
+        assert response.status_code == 400, response.text
+        assert "non-numeric" in response.json()["detail"]
+    # The refused fills left the project untouched: durations intact.
+    after = client.get(f"/projects/get/{pid}")
+    assert after.status_code == 200, after.text
+    rows = after.json()["rows"]
+    assert [row[0] for row in rows] == ["P2D", None, "P3D"]
+
+
 def test_transform_fill_custom_text_on_numeric_column_returns_400(client, tmp_path):
     """fillEmpty custom with a text value on a numeric column must not
     silently rewrite the column as object dtype: a CSV score column with one
