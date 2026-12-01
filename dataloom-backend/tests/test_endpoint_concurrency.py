@@ -122,6 +122,7 @@ def test_concurrent_transforms_for_same_project_do_not_lose_updates(monkeypatch)
         nonlocal current
         current = df.copy()
 
+    monkeypatch.setattr(transformations, "ensure_no_active_exclusive_job", lambda *args, **kwargs: None)
     monkeypatch.setattr(transformations, "read_table_safe", _read)
     monkeypatch.setattr(transformations, "_dispatch_transform", _transform)
     monkeypatch.setattr(transformations, "commit_undoable_change", lambda _db, _project, df, _entries: _save(df, None))

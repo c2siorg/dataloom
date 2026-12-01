@@ -243,8 +243,10 @@ def save_project(
     checkpoint/log metadata for pending actions.
 
     Saving also clears undo and redo: they cover unsaved work only, so every
-    checkpoint stays exactly as saved.
+    checkpoint stays exactly as saved. Answers 409 while a job is rewriting the
+    project.
     """
+    ensure_no_active_exclusive_job(db, project_id)
     with project_write_lock(project_id):
         original_path = get_original_path(project.file_path)
         if Path(project.file_path).resolve() == original_path.resolve():
@@ -465,8 +467,10 @@ def undo_last_transformation(
     original. Either way the step moves onto the redo stack.
 
     Saved work is never undone — checkpoints and revert cover it — so with
-    nothing unsaved this returns 404.
+    nothing unsaved this returns 404. Answers 409 while a job is rewriting the
+    project.
     """
+    ensure_no_active_exclusive_job(db, project_id)
     with project_write_lock(project_id):
         return _undo_last_transformation(project_id, page, page_size, project, db)
 
@@ -574,8 +578,10 @@ def redo_last_transformation(
     re-running it, so the result is exact even for steps that would not replay
     the same way twice (such as an unseeded sample). The action's change-log
     rows are re-inserted as unsaved rows. Any new logged change, a save, or a
-    revert clears what can be redone.
+    revert clears what can be redone. Answers 409 while a job is rewriting the
+    project.
     """
+    ensure_no_active_exclusive_job(db, project_id)
     with project_write_lock(project_id):
         return _redo_last_transformation(project_id, page, page_size, project, db)
 
