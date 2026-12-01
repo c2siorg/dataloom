@@ -1,0 +1,105 @@
+"""Pure transformation functions for dataset operations.
+
+Each function takes a DataFrame and parameters, returns a new DataFrame.
+No side effects -- saving to disk is handled by the caller. The functions live
+in topic modules; this package re-exports them so callers import from one place,
+and the registry resolves names against it (see ``registry.resolve_transformation``).
+"""
+
+from app.services.transformation_service.cleaning import (
+    cast_data_type,
+    fill_empty,
+    standardize_case,
+    standardize_dates,
+    string_replace,
+    trim_whitespace,
+)
+from app.services.transformation_service.combine import (
+    apply_add_file,
+    apply_merge_dataset,
+)
+from app.services.transformation_service.common import (
+    SUPPORTED_AGG_FUNCTIONS,
+    TransformationError,
+    get_column_type,
+)
+from app.services.transformation_service.formula import (
+    add_formula_column,
+)
+from app.services.transformation_service.numeric import (
+    bin_numeric,
+    clip_numeric,
+    encode_categorical,
+    handle_outliers,
+    math_transform,
+    scale_numeric,
+)
+from app.services.transformation_service.registry import (
+    TRANSFORMATION_REGISTRY,
+    TransformationSpec,
+    apply_logged_transformation,
+    operation_label,
+    operation_summary,
+    resolve_transformation,
+)
+from app.services.transformation_service.reshape import (
+    group_by,
+    melt_dataframe,
+    pivot_table,
+)
+from app.services.transformation_service.rows_columns import (
+    add_column,
+    add_row,
+    advanced_query,
+    apply_filter,
+    apply_sort,
+    change_cell_value,
+    delete_column,
+    delete_row,
+    drop_duplicates,
+    drop_na,
+    rename_column,
+    sample_rows,
+)
+
+__all__ = [
+    "SUPPORTED_AGG_FUNCTIONS",
+    "TRANSFORMATION_REGISTRY",
+    "TransformationError",
+    "TransformationSpec",
+    "add_column",
+    "add_formula_column",
+    "add_row",
+    "advanced_query",
+    "apply_add_file",
+    "apply_filter",
+    "apply_logged_transformation",
+    "apply_merge_dataset",
+    "apply_sort",
+    "bin_numeric",
+    "cast_data_type",
+    "change_cell_value",
+    "clip_numeric",
+    "delete_column",
+    "delete_row",
+    "drop_duplicates",
+    "drop_na",
+    "encode_categorical",
+    "fill_empty",
+    "get_column_type",
+    "group_by",
+    "handle_outliers",
+    "math_transform",
+    "melt_dataframe",
+    "operation_label",
+    "operation_summary",
+    "pivot_table",
+    "rename_column",
+    "resolve_transformation",
+    "sample_rows",
+    "scale_numeric",
+    "standardize_case",
+    "standardize_dates",
+    "string_replace",
+    "trim_whitespace",
+]

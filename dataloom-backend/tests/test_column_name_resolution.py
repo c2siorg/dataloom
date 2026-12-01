@@ -12,13 +12,13 @@ import pytest
 from app.schemas import OperationType
 from app.services.transformation_service import (
     TransformationError,
-    _resolve_column,
     apply_filter,
     apply_logged_transformation,
     clip_numeric,
     handle_outliers,
     scale_numeric,
 )
+from app.services.transformation_service.common import _resolve_column
 
 
 @pytest.fixture
