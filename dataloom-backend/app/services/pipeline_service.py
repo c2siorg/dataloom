@@ -168,6 +168,21 @@ def check_steps_compatibility(df: pd.DataFrame, steps: Sequence[Step]) -> Pipeli
     return failure or PipelineCompatibilityResponse(compatible=True)
 
 
+def preview_steps_up_to(df: pd.DataFrame, steps: Sequence[Step], step_index: int) -> pd.DataFrame:
+    """Apply steps ``0..step_index`` in memory without modifying the persisted dataset."""
+    if not steps:
+        raise HTTPException(status_code=400, detail="At least one step is required to preview")
+    if step_index < 0 or step_index >= len(steps):
+        raise HTTPException(
+            status_code=400,
+            detail=f"step_index {step_index} is out of range for {len(steps)} step(s)",
+        )
+    try:
+        return apply_pipeline(df, steps[: step_index + 1])
+    except TransformationError as e:
+        raise HTTPException(status_code=400, detail=safe_transformation_error_detail(str(e))) from e
+
+
 def apply_pipeline(df: pd.DataFrame, steps: Sequence[Step], on_step: StepHook | None = None) -> pd.DataFrame:
     """Replay every step on the DataFrame.
 

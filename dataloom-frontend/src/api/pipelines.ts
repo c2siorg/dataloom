@@ -121,3 +121,23 @@ export const applyPipeline = async (
   });
   return response.data;
 };
+
+/** Preview the dataset after applying draft steps 0..stepIndex (non-mutating, paginated). */
+export const previewPipelineStep = async (
+  projectId: string,
+  steps: PipelineStepInput[],
+  stepIndex: number,
+  page = 1,
+  pageSize = 20,
+): Promise<PipelineApplyResult> => {
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+  });
+  const response = await client.post(`/pipelines/preview-step?${params.toString()}`, {
+    project_id: projectId,
+    steps,
+    step_index: stepIndex,
+  });
+  return response.data;
+};
