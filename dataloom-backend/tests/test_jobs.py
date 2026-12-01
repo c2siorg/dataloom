@@ -643,6 +643,128 @@ class TestGuards:
 
         assert client.post(f"/projects/{project_id}/revert").status_code == 200
 
+    def test_mutating_endpoints_are_409_while_a_job_is_active(
+        self, client, db, test_user, project_id, twin_project_id, sample_csv
+    ):
+        _save(client, project_id, "cp1")
+        cp_id = _checkpoint_id(client, project_id, "cp1")
+        with open(sample_csv, "rb") as f:
+            add_resp = client.post(
+                f"/projects/{project_id}/files",
+                files={"file": ("extra.csv", f, "text/csv")},
+            )
+        assert add_resp.status_code == 200
+        file_id = client.get(f"/projects/{project_id}/files").json()[0]["id"]
+        _transform(client, project_id, FILTER)
+
+        active = _active_job(db, test_user, project_id)
+        expected_id = str(active.id)
+
+        with open(sample_csv, "rb") as f1, open(sample_csv, "rb") as f2:
+            responses = [
+                client.post(f"/projects/{project_id}/transform", json=ADD_COLUMN),
+                client.post(f"/projects/{project_id}/save", params={"commit_message": "cp2"}),
+                client.post(f"/projects/{project_id}/undo"),
+                client.post(f"/projects/{project_id}/redo"),
+                client.post(f"/projects/{project_id}/files", files={"file": ("blocked.csv", f1, "text/csv")}),
+                client.post(f"/projects/{project_id}/files/{file_id}/append"),
+                client.post(
+                    f"/projects/{project_id}/merge",
+                    params={"preview": "false"},
+                    json={
+                        "target_project_id": twin_project_id,
+                        "how": "inner",
+                        "left_on": ["name"],
+                        "right_on": ["name"],
+                    },
+                ),
+                client.post(
+                    f"/projects/{project_id}/merge/file",
+                    params={"preview": "false"},
+                    data={"left_on": "name", "right_on": "name", "how": "inner"},
+                    files={"file": ("merge.csv", f2, "text/csv")},
+                ),
+                client.delete(f"/logs/checkpoints/{project_id}/{cp_id}"),
+            ]
+
+        for resp in responses:
+            assert resp.status_code == 409, resp.text
+            assert resp.json()["active_job_id"] == expected_id
+
+        # Blocked upload did not leave an orphan ProjectFile row, and checkpoint stays intact.
+        assert _count(db, models.ProjectFile, models.ProjectFile.project_id == uuid.UUID(project_id)) == 1
+        assert len(client.get(f"/logs/checkpoints/{project_id}").json()) == 1
+
+        active.status = "succeeded"
+        db.commit()
+        assert client.delete(f"/logs/checkpoints/{project_id}/{cp_id}").status_code == 200
+
+    def test_previews_are_allowed_while_a_job_is_active(
+        self, client, db, test_user, project_id, twin_project_id, sample_csv
+    ):
+        _active_job(db, test_user, project_id)
+
+        with open(sample_csv, "rb") as f1, open(sample_csv, "rb") as f2:
+            assert (
+                client.post(f"/projects/{project_id}/transform", params={"preview": "true"}, json=FILTER).status_code
+                == 200
+            )
+            assert (
+                client.post(
+                    f"/projects/{project_id}/files/preview", files={"file": ("extra.csv", f1, "text/csv")}
+                ).status_code
+                == 200
+            )
+            assert (
+                client.post(
+                    f"/projects/{project_id}/merge",
+                    params={"preview": "true"},
+                    json={
+                        "target_project_id": twin_project_id,
+                        "how": "inner",
+                        "left_on": ["name"],
+                        "right_on": ["name"],
+                    },
+                ).status_code
+                == 200
+            )
+            assert (
+                client.post(
+                    f"/projects/{project_id}/merge/file",
+                    params={"preview": "true"},
+                    data={"left_on": "name", "right_on": "name", "how": "inner"},
+                    files={"file": ("merge.csv", f2, "text/csv")},
+                ).status_code
+                == 200
+            )
+
+    def test_in_flight_revert_blocks_checkpoint_delete_and_transform(
+        self, client, project_id, threaded_job_runner, hold_at
+    ):
+        _save(client, project_id, "cp1")
+        cp_id = _checkpoint_id(client, project_id, "cp1")
+        _transform(client, project_id, ADD_COLUMN)
+
+        reached, release = hold_at("Reading project data")
+        try:
+            job = _submit(client, project_id, {"kind": "revert", "checkpoint_id": cp_id}).json()
+            assert reached.wait(10)
+
+            del_resp = client.delete(f"/logs/checkpoints/{project_id}/{cp_id}")
+            assert del_resp.status_code == 409
+            assert del_resp.json()["active_job_id"] == job["id"]
+
+            tx_resp = client.post(f"/projects/{project_id}/transform", json=FILTER)
+            assert tx_resp.status_code == 409
+            assert tx_resp.json()["active_job_id"] == job["id"]
+        finally:
+            release.set()
+
+        final = _wait_for_terminal(client, job["id"])
+        assert final["status"] == "succeeded", final
+        cols = client.get(f"/projects/get/{project_id}").json()["columns"]
+        assert "extra" not in cols
+
     def test_account_deletion_with_an_active_job_is_a_409(self, client, db, test_user, project_id):
         active = _active_job(db, test_user, project_id)
 

@@ -11,6 +11,7 @@ from sqlmodel import Session
 from app import database, models, schemas
 from app.api.dependencies import get_project_or_404
 from app.services import transformation_service as ts
+from app.services.job_service import ensure_no_active_exclusive_job
 from app.services.project_service import commit_undoable_change
 from app.utils.logging import get_logger
 from app.utils.pandas_helpers import dataframe_to_response, paginate_dataframe, read_table_safe
@@ -60,9 +61,12 @@ def transform_project(
     Routes to the appropriate internal handler based on operation_type.
 
     A preview only reads ``project.file_path``, so it takes the shared read lock
-    and stays concurrent with other previews; a real transform rewrites the file
-    and needs the exclusive write lock.
+    and stays concurrent with other previews; a real transform rewrites the file,
+    needs the exclusive write lock, and answers 409 while a job is rewriting
+    the project.
     """
+    if not preview:
+        ensure_no_active_exclusive_job(db, project_id)
     lock = project_read_lock if preview else project_write_lock
     with lock(project_id):
         return _transform_project(project_id, transformation_input, preview, page, page_size, db, project)

@@ -9,8 +9,10 @@ from app.api import dependencies
 from app.services import replay_service
 from app.services.dataset_comparison_service import compare_dataframes
 from app.services.file_service import get_original_path
+from app.services.job_service import ensure_no_active_exclusive_job
 from app.services.project_service import delete_checkpoint, get_checkpoints
 from app.utils.pandas_helpers import read_table_safe
+from app.utils.project_locks import project_write_lock
 
 router = APIRouter()
 
@@ -131,7 +133,13 @@ def delete_project_checkpoint(
     db: Session = Depends(database.get_db),
     _project: models.Project = Depends(dependencies.get_project_or_404),
 ):
-    """Delete a checkpoint and unlink its associated logs."""
-    delete_checkpoint(db, checkpoint_id, project_id)
-    db.commit()
+    """Delete a checkpoint and unlink its associated logs.
+
+    Answers 409 while an exclusive job is queued or running on the project so
+    a queued revert cannot lose its target checkpoint before executing.
+    """
+    ensure_no_active_exclusive_job(db, project_id)
+    with project_write_lock(project_id):
+        delete_checkpoint(db, checkpoint_id, project_id)
+        db.commit()
     return {"success": True, "message": "Checkpoint deleted"}
