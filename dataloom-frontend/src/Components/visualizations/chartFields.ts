@@ -9,9 +9,6 @@ export type Dtypes = Record<string, string>;
 export const isNumeric = (dtype: string | undefined): boolean =>
   dtype === "int" || dtype === "float";
 
-export const isCategorical = (dtype: string | undefined): boolean =>
-  dtype === "str" || dtype === "bool";
-
 export const isDatetime = (dtype: string | undefined): boolean => dtype === "datetime";
 
 /** Columns valid as the numeric/category/x/y field for a given chart type. */
@@ -39,6 +36,3 @@ export function columnsFor(
 
 /** Whether a chart type uses the aggregation control. */
 export const usesAgg = (chartType: string): boolean => chartType === "bar";
-
-/** Whether a chart type uses the bin-size control. */
-export const usesBins = (chartType: string): boolean => chartType === "histogram";

@@ -516,28 +516,6 @@ class Pivot(BaseModel):
     aggfun: AggFunc
 
 
-class RevertRequest(BaseModel):
-    """Request body for reverting to a checkpoint."""
-
-    checkpoint_id: uuid.UUID
-
-
-# --- User log schemas ---
-
-
-class UserLogsAction(BaseModel):
-    """A user action to log."""
-
-    projectId: uuid.UUID
-    actionType: OperationType
-
-
-class UserLogsInput(BaseModel):
-    """Input wrapper for user log actions."""
-
-    user_actions: UserLogsAction | None = None
-
-
 # --- Melt transformation parameter schema ---
 
 

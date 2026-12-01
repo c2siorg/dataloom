@@ -711,18 +711,6 @@ def get_last_pending_change_log(db: Session, project_id: uuid.UUID) -> models.Pr
     )
 
 
-def delete_change_log(db: Session, log: models.ProjectChangeLog) -> None:
-    """Delete a single change log entry.
-
-    Args:
-        db: Database session.
-        log: The ProjectChangeLog entry to delete.
-    """
-    db.delete(log)
-    db.flush()
-    logger.debug("Deleted change log: id=%s, project_id=%s", log.change_log_id, log.project_id)
-
-
 def log_revert(
     db: Session,
     project_id: uuid.UUID,

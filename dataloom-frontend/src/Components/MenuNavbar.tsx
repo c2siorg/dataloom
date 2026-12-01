@@ -175,7 +175,7 @@ const MenuNavbar = ({ projectId }: MenuNavbarProps) => {
         message: "Failed to reset dataset.",
         type: "error",
       });
-      console.log(error);
+      console.error("Error resetting dataset:", error);
     } finally {
       setIsResetting(false);
     }
