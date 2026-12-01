@@ -49,6 +49,8 @@ class OperationType(StrEnum):
     mathTransform = "mathTransform"
     binNumeric = "binNumeric"
     textTransform = "textTransform"
+    splitCol = "splitCol"
+    concatCols = "concatCols"
 
 
 class DropDup(StrEnum):

@@ -383,6 +383,84 @@ class StringReplaceParams(BaseModel):
         return v
 
 
+class SplitColumnParams(BaseModel):
+    """Parameters for splitting a text column on a literal delimiter."""
+
+    column: str
+    delimiter: str = Field(min_length=1, max_length=100)
+    new_columns: list[str] = Field(min_length=2, max_length=20)
+    drop_source: bool = False
+
+    @field_validator("column")
+    @classmethod
+    def column_must_not_be_blank(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("column must not be empty")
+        return v
+
+    @field_validator("new_columns")
+    @classmethod
+    def validate_new_columns(cls, v: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in v:
+            name = raw.strip() if isinstance(raw, str) else ""
+            if not name:
+                raise ValueError("Output column names must not be empty or whitespace")
+            if len(name) > 255:
+                raise ValueError("Output column names must be at most 255 characters")
+            if name in seen:
+                raise ValueError(f"Duplicate output column name '{name}' in new_columns")
+            seen.add(name)
+            cleaned.append(name)
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_no_source_clash(self):
+        source_stripped = self.column.strip()
+        for name in self.new_columns:
+            if name == source_stripped:
+                raise ValueError(f"Output column '{name}' clashes with source column '{self.column}'")
+        return self
+
+
+class ConcatColumnsParams(BaseModel):
+    """Parameters for concatenating two or more columns into a new column."""
+
+    columns: list[str] = Field(min_length=2, max_length=50)
+    separator: str = Field(default="", max_length=100)
+    new_column: str = Field(min_length=1, max_length=255)
+    skip_nulls: bool = True
+    drop_sources: bool = False
+
+    @field_validator("columns")
+    @classmethod
+    def validate_columns(cls, v: list[str]) -> list[str]:
+        seen: set[str] = set()
+        for col in v:
+            if not isinstance(col, str) or not col.strip():
+                raise ValueError("Source column names must not be empty or whitespace")
+            stripped = col.strip()
+            if stripped in seen:
+                raise ValueError(f"Duplicate column '{col}' in columns")
+            seen.add(stripped)
+        return v
+
+    @field_validator("new_column")
+    @classmethod
+    def validate_new_column(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("new_column must not be empty or whitespace")
+        return v.strip()
+
+    @model_validator(mode="after")
+    def validate_no_source_clash(self):
+        source_stripped = {c.strip() for c in self.columns}
+        if self.new_column in source_stripped:
+            raise ValueError(f"Output column '{self.new_column}' clashes with a source column")
+        return self
+
+
 class DropDuplicates(BaseModel):
     """Parameters for dropping duplicate rows."""
 
@@ -472,6 +550,8 @@ class TransformationInput(BaseModel):
     math_transform_params: MathTransformParams | None = None
     bin_numeric_params: BinNumericParams | None = None
     text_transform_params: TextTransformParams | None = None
+    split_col_params: SplitColumnParams | None = None
+    concat_cols_params: ConcatColumnsParams | None = None
 
 
 class BasicQueryResponse(BaseModel):

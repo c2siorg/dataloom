@@ -15,6 +15,7 @@ from app.services.transformation_service import (
     apply_sort,
     cast_data_type,
     change_cell_value,
+    concat_columns,
     delete_column,
     delete_row,
     drop_duplicates,
@@ -23,6 +24,7 @@ from app.services.transformation_service import (
     get_column_type,
     pivot_table,
     rename_column,
+    split_column,
     standardize_case,
     standardize_dates,
     string_replace,
@@ -2054,6 +2056,41 @@ class TestApplyLoggedTransformation:
         )
         assert result["name"].tolist() == ["Alice", "Bob"]
 
+    # ---------------------------------------------------------------- splitCol
+    def test_split_col(self):
+        df = pd.DataFrame({"full": ["Lovelace, Ada", "Turing, Alan"], "age": [36, 41]})
+        result = apply_logged_transformation(
+            df,
+            "splitCol",
+            {
+                "split_col_params": {
+                    "column": "full",
+                    "delimiter": ", ",
+                    "new_columns": ["last_name", "first_name"],
+                    "drop_source": True,
+                }
+            },
+        )
+        assert list(result.columns) == ["last_name", "first_name", "age"]
+        assert result["last_name"].tolist() == ["Lovelace", "Turing"]
+        assert result["first_name"].tolist() == ["Ada", "Alan"]
+
+    # -------------------------------------------------------------- concatCols
+    def test_concat_cols(self):
+        df = pd.DataFrame({"first": ["Ada", "Grace"], "last": ["Lovelace", None]})
+        result = apply_logged_transformation(
+            df,
+            "concatCols",
+            {
+                "concat_cols_params": {
+                    "columns": ["first", "last"],
+                    "separator": " ",
+                    "new_column": "full_name",
+                }
+            },
+        )
+        assert result["full_name"].tolist() == ["Ada Lovelace", "Grace"]
+
     # ------------------------------------------------------------------ dropNa
     def test_drop_na_all_columns(self):
         df = pd.DataFrame({"name": ["Alice", None], "age": [30, None]})
@@ -2128,3 +2165,154 @@ class TestStringReplace:
         result = string_replace(sample_df, "city", "New York", "Los Angeles")
         assert result.columns.tolist() == sample_df.columns.tolist()
         assert len(result) == len(sample_df)
+
+
+class TestSplitColumn:
+    def test_splits_column_keeping_source_right_after_it(self):
+        df = pd.DataFrame(
+            {
+                "id": [1, 2],
+                "full_name": ["Lovelace, Ada", "Turing, Alan"],
+                "city": ["London", "Manchester"],
+            }
+        )
+        result = split_column(df, "full_name", ", ", ["last_name", "first_name"], drop_source=False)
+        assert list(result.columns) == ["id", "full_name", "last_name", "first_name", "city"]
+        assert result["last_name"].tolist() == ["Lovelace", "Turing"]
+        assert result["first_name"].tolist() == ["Ada", "Alan"]
+
+    def test_splits_column_replacing_source_when_drop_source_true(self):
+        df = pd.DataFrame(
+            {
+                "id": [1, 2],
+                "full_name": ["Lovelace, Ada", "Turing, Alan"],
+                "city": ["London", "Manchester"],
+            }
+        )
+        result = split_column(df, "full_name", ", ", ["last_name", "first_name"], drop_source=True)
+        assert list(result.columns) == ["id", "last_name", "first_name", "city"]
+
+    def test_keeps_remainder_in_last_new_column(self):
+        df = pd.DataFrame({"name": ["Turing, Alan, M", "Lovelace, Ada"]})
+        result = split_column(df, "name", ", ", ["last_name", "first_name"])
+        assert result["last_name"].tolist() == ["Turing", "Lovelace"]
+        assert result["first_name"].tolist() == ["Alan, M", "Ada"]
+
+    def test_short_rows_and_empty_cells_leave_extra_columns_empty(self):
+        df = pd.DataFrame({"name": ["Lovelace, Ada", "Cher", "", None, np.nan]})
+        result = split_column(df, "name", ", ", ["part1", "part2", "part3"])
+        assert list(result.columns) == ["name", "part1", "part2", "part3"]
+        assert result.loc[0, "part1"] == "Lovelace"
+        assert result.loc[0, "part2"] == "Ada"
+        assert pd.isna(result.loc[0, "part3"])
+        assert result.loc[1, "part1"] == "Cher"
+        assert pd.isna(result.loc[1, "part2"])
+        assert pd.isna(result.loc[1, "part3"])
+        for row_idx in (2, 3, 4):
+            assert pd.isna(result.loc[row_idx, "part1"])
+            assert pd.isna(result.loc[row_idx, "part2"])
+            assert pd.isna(result.loc[row_idx, "part3"])
+
+    def test_regex_metacharacters_matched_literally(self):
+        for delim, value, expected in [
+            (".", "a.b.c", ["a", "b.c"]),
+            ("|", "a|b|c", ["a", "b|c"]),
+            ("+", "a+b+c", ["a", "b+c"]),
+            ("[", "a[b[c", ["a", "b[c"]),
+        ]:
+            df = pd.DataFrame({"raw": [value]})
+            result = split_column(df, "raw", delim, ["left", "right"], drop_source=True)
+            assert [result.loc[0, "left"], result.loc[0, "right"]] == expected
+
+    def test_non_text_columns_rejected_with_cast_data_type_hint(self):
+        df = pd.DataFrame(
+            {
+                "int_col": [1, 2],
+                "float_col": [1.5, 2.5],
+                "bool_col": [True, False],
+                "nullable_bool": pd.Series([True, None], dtype=object),
+                "mixed_obj": pd.Series(["a,b", 123], dtype=object),
+                "date_col": pd.to_datetime(["2026-01-01", "2026-01-02"]),
+                "timedelta_col": pd.to_timedelta(["1 days", "2 days"]),
+            }
+        )
+        for col in ["int_col", "float_col", "bool_col", "nullable_bool", "mixed_obj", "date_col", "timedelta_col"]:
+            with pytest.raises(TransformationError, match="Cast Data Type"):
+                split_column(df, col, ",", ["c1", "c2"])
+
+    def test_all_null_column_and_filtered_index_preserved(self):
+        df = pd.DataFrame({"id": [10, 20, 30], "notes": [np.nan, np.nan, np.nan]})
+        filtered = df[df["id"] >= 20]
+        result = split_column(filtered, "notes", ",", ["n1", "n2"])
+        assert list(result.index) == [1, 2]
+        assert result["n1"].isna().all()
+        assert result["n2"].isna().all()
+
+    def test_does_not_mutate_input_dataframe(self):
+        df = pd.DataFrame({"full": ["a,b", "c,d"]})
+        original = df.copy()
+        _ = split_column(df, "full", ",", ["first", "second"], drop_source=True)
+        pd.testing.assert_frame_equal(df, original)
+
+
+class TestConcatColumns:
+    def test_joins_columns_in_given_order(self):
+        df = pd.DataFrame({"first": ["Ada", "Alan"], "last": ["Lovelace", "Turing"]})
+        result = concat_columns(df, ["last", "first"], ", ", "formatted")
+        assert result["formatted"].tolist() == ["Lovelace, Ada", "Turing, Alan"]
+        assert "first" in result.columns and "last" in result.columns
+
+    def test_skip_nulls_true_omits_empty_values_and_separators(self):
+        df = pd.DataFrame(
+            {
+                "first": ["Grace", None, "Ada", None, ""],
+                "middle": ["", "M", None, None, ""],
+                "last": [None, "Turing", "Lovelace", None, ""],
+            }
+        )
+        result = concat_columns(df, ["first", "middle", "last"], " ", "full_name", skip_nulls=True)
+        assert result.loc[0, "full_name"] == "Grace"
+        assert result.loc[1, "full_name"] == "M Turing"
+        assert result.loc[2, "full_name"] == "Ada Lovelace"
+        assert pd.isna(result.loc[3, "full_name"])
+        assert pd.isna(result.loc[4, "full_name"])
+
+    def test_skip_nulls_false_returns_empty_when_any_value_missing(self):
+        df = pd.DataFrame(
+            {
+                "first": ["Ada", "Grace", "Alan"],
+                "last": ["Lovelace", None, ""],
+            }
+        )
+        result = concat_columns(df, ["first", "last"], " ", "full_name", skip_nulls=False)
+        assert result.loc[0, "full_name"] == "Ada Lovelace"
+        assert pd.isna(result.loc[1, "full_name"])
+        assert pd.isna(result.loc[2, "full_name"])
+
+    def test_mixed_types_and_whole_number_floats_without_trailing_dot_zero(self):
+        df = pd.DataFrame(
+            {
+                "city": ["Delhi", "Mumbai", "Pune"],
+                "pin": [110001.0, np.nan, 411001.0],
+                "rate": [12.5, 10.0, 8.25],
+                "active": [True, False, True],
+            }
+        )
+        result = concat_columns(df, ["city", "pin", "rate", "active"], "-", "summary", skip_nulls=True)
+        assert result["summary"].tolist() == [
+            "Delhi-110001-12.5-True",
+            "Mumbai-10-False",
+            "Pune-411001-8.25-True",
+        ]
+
+    def test_empty_separator_and_drop_sources(self):
+        df = pd.DataFrame({"prefix": ["INV", "INV"], "num": [101, 102], "amount": [50, 75]})
+        result = concat_columns(df, ["prefix", "num"], "", "invoice_id", drop_sources=True)
+        assert list(result.columns) == ["amount", "invoice_id"]
+        assert result["invoice_id"].tolist() == ["INV101", "INV102"]
+
+    def test_does_not_mutate_input_dataframe(self):
+        df = pd.DataFrame({"a": ["x"], "b": ["y"]})
+        original = df.copy()
+        _ = concat_columns(df, ["a", "b"], "-", "ab", drop_sources=True)
+        pd.testing.assert_frame_equal(df, original)
