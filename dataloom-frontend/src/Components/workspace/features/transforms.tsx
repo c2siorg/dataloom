@@ -4,6 +4,7 @@ import {
   LuCalendar,
   LuCaseSensitive,
   LuCode,
+  LuCombine,
   LuCopyMinus,
   LuDice5,
   LuEraser,
@@ -18,6 +19,7 @@ import {
   LuScissors,
   LuSigma,
   LuSlidersHorizontal,
+  LuSplit,
   LuTable2,
 } from "react-icons/lu";
 import FilterForm from "../../forms/FilterForm";
@@ -40,6 +42,8 @@ import HandleOutliersForm from "../../forms/HandleOutliersForm";
 import ScaleNumericForm from "../../forms/ScaleNumericForm";
 import ClipNumericForm from "../../forms/ClipNumericForm";
 import MathTransformForm from "../../forms/MathTransformForm";
+import SplitColumnForm from "../../forms/SplitColumnForm";
+import ConcatColumnsForm from "../../forms/ConcatColumnsForm";
 import { registerFeature } from "../featureRegistry";
 
 /**
@@ -71,6 +75,8 @@ registerFeature({
     { name: "ScaleNumericForm", title: "Scale Numeric", component: ScaleNumericForm },
     { name: "ClipNumericForm", title: "Clip Numeric", component: ClipNumericForm },
     { name: "MathTransformForm", title: "Math Transform", component: MathTransformForm },
+    { name: "SplitColumnForm", title: "Split Column", component: SplitColumnForm },
+    { name: "ConcatColumnsForm", title: "Concatenate Columns", component: ConcatColumnsForm },
   ],
   menu: [
     // Data ▸ Transform
@@ -260,6 +266,28 @@ registerFeature({
       disabledInPreview: true,
       activePanel: "MathTransformForm",
       hover: "Apply log, log10, log1p, exp, sqrt, or abs to a numeric column.",
+    },
+    {
+      ribbon: "Data",
+      group: "Transform",
+      order: 16,
+      label: "Split Col",
+      icon: LuSplit,
+      action: { togglePanel: "SplitColumnForm" },
+      disabledInPreview: true,
+      activePanel: "SplitColumnForm",
+      hover: "Split a text column into multiple columns on a delimiter.",
+    },
+    {
+      ribbon: "Data",
+      group: "Transform",
+      order: 17,
+      label: "Concat Cols",
+      icon: LuCombine,
+      action: { togglePanel: "ConcatColumnsForm" },
+      disabledInPreview: true,
+      activePanel: "ConcatColumnsForm",
+      hover: "Combine two or more columns into a new column with a separator.",
     },
     // Data ▸ Query
     {

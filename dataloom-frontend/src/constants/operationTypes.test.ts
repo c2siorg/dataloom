@@ -27,4 +27,6 @@ test("operation type constants match backend contract", () => {
   expect(ops.MATH_TRANSFORM).toBe("mathTransform");
   expect(ops.BIN_NUMERIC).toBe("binNumeric");
   expect(ops.TEXT_TRANSFORM).toBe("textTransform");
+  expect(ops.SPLIT_COLUMN).toBe("splitCol");
+  expect(ops.CONCAT_COLUMNS).toBe("concatCols");
 });
