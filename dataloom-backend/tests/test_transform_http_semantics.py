@@ -195,9 +195,9 @@ def test_transform_scale_numeric_on_datetime_column_returns_400_and_project_stil
     data = response.json()
     when_idx = data["columns"].index("when")
     assert [row[when_idx] for row in data["rows"]] == [
-        "2024-01-01T00:00:00",
-        "2024-06-15T00:00:00",
-        "2025-03-20T00:00:00",
+        "2024-01-01",
+        "2024-06-15",
+        "2025-03-20",
     ]
 
 
