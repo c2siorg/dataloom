@@ -65,3 +65,7 @@ export const ENCODE_CATEGORICAL = "encodeCategorical";
 export const MATH_TRANSFORM = "mathTransform";
 /** Numeric binning and discretization operations */
 export const BIN_NUMERIC = "binNumeric";
+/** Split a text column on a literal delimiter into multiple columns */
+export const SPLIT_COLUMN = "splitCol";
+/** Concatenate two or more columns into a single column with a separator */
+export const CONCAT_COLUMNS = "concatCols";
