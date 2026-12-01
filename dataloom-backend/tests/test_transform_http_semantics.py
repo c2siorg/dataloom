@@ -166,6 +166,41 @@ def test_transform_clip_numeric_on_datetime_column_returns_400_and_project_still
     ]
 
 
+def test_transform_scale_numeric_on_datetime_column_returns_400_and_project_still_loads(client, tmp_path):
+    csv_path = tmp_path / "dates.csv"
+    csv_path.write_text("when,n\n2024-01-01,1\n2024-06-15,2\n2025-03-20,3\n")
+
+    with open(csv_path, "rb") as f:
+        response = client.post(
+            "/projects/upload",
+            files={"file": ("dates.csv", f, "text/csv")},
+            data={"projectName": "Dates", "projectDescription": "fixture"},
+        )
+    assert response.status_code == 200, response.text
+    project_id = response.json()["project_id"]
+
+    response = client.post(
+        f"/projects/{project_id}/transform",
+        json={
+            "operation_type": "scaleNumeric",
+            "scale_numeric_params": {"column": "when", "method": "minmax"},
+        },
+    )
+    assert response.status_code == 400, response.text
+    assert "datetime64" in response.json()["detail"]
+
+    # The working copy must be untouched: a later read still returns the dates.
+    response = client.get(f"/projects/get/{project_id}")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    when_idx = data["columns"].index("when")
+    assert [row[when_idx] for row in data["rows"]] == [
+        "2024-01-01",
+        "2024-06-15",
+        "2025-03-20",
+    ]
+
+
 def test_transform_rename_col_updates_columns(client, project_id):
     response = client.post(
         f"/projects/{project_id}/transform",
