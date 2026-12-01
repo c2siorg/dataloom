@@ -22,8 +22,6 @@ from app.utils.pandas_helpers import map_dtype
 class MergeError(TransformationError):
     """Raised when a dataset merge or analysis fails due to invalid inputs or safety violations."""
 
-    pass
-
 
 class RelationshipType(StrEnum):
     """Cardinality relationships between left and right join keys."""
@@ -40,8 +38,7 @@ def _normalize_key_list(keys: list[str] | str | None) -> list[str]:
     if keys is None:
         return []
     if isinstance(keys, str):
-        parts = [k.strip() for k in keys.split(",") if k.strip()]
-        return parts
+        return [k.strip() for k in keys.split(",") if k.strip()]
     return [str(k).strip() for k in keys if str(k).strip()]
 
 
@@ -280,29 +277,27 @@ def analyze_merge(
     # Sample unmatched keys for diagnostics (sampled from original dataframe columns)
     if len(left_keys) == 1:
         orig_l = left_df[left_keys[0]]
-        unmatched_l_sample = [
-            item for item in orig_l[~matched_left_mask & left_valid_mask].drop_duplicates().head(max_unmatched_samples)
-        ]
+        unmatched_l_sample = list(
+            orig_l[~matched_left_mask & left_valid_mask].drop_duplicates().head(max_unmatched_samples)
+        )
     else:
         orig_l_tuples = list(zip(*(left_df[k] for k in left_keys), strict=False))
         orig_l = pd.Series(orig_l_tuples, index=left_df.index)
-        unmatched_l_sample = [
-            item for item in orig_l[~matched_left_mask & left_valid_mask].drop_duplicates().head(max_unmatched_samples)
-        ]
+        unmatched_l_sample = list(
+            orig_l[~matched_left_mask & left_valid_mask].drop_duplicates().head(max_unmatched_samples)
+        )
 
     if len(right_keys) == 1:
         orig_r = right_df[right_keys[0]]
-        unmatched_r_sample = [
-            item
-            for item in orig_r[~matched_right_mask & right_valid_mask].drop_duplicates().head(max_unmatched_samples)
-        ]
+        unmatched_r_sample = list(
+            orig_r[~matched_right_mask & right_valid_mask].drop_duplicates().head(max_unmatched_samples)
+        )
     else:
         orig_r_tuples = list(zip(*(right_df[k] for k in right_keys), strict=False))
         orig_r = pd.Series(orig_r_tuples, index=right_df.index)
-        unmatched_r_sample = [
-            item
-            for item in orig_r[~matched_right_mask & right_valid_mask].drop_duplicates().head(max_unmatched_samples)
-        ]
+        unmatched_r_sample = list(
+            orig_r[~matched_right_mask & right_valid_mask].drop_duplicates().head(max_unmatched_samples)
+        )
 
     # Format sample keys for JSON serialization
     def _format_sample(k):

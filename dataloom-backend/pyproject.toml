@@ -30,7 +30,7 @@ line-length = 120
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM"]
+select = ["E", "F", "I", "UP", "B", "SIM", "PERF", "C4", "RET", "PIE"]
 
 [tool.ruff.lint.per-file-ignores]
 "app/api/**/*.py" = ["B008"] # FastAPI Depends() in default args

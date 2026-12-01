@@ -172,8 +172,7 @@ def _table_style(numeric_columns: tuple[int, ...] = ()) -> TableStyle:
         ("TOPPADDING", (0, 0), (-1, -1), 4),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
     ]
-    for index in numeric_columns:
-        commands.append(("ALIGN", (index, 0), (index, -1), "RIGHT"))
+    commands.extend(("ALIGN", (index, 0), (index, -1), "RIGHT") for index in numeric_columns)
     return TableStyle(commands)
 
 
@@ -429,22 +428,20 @@ def _quality_section(
     if remediations:
         body.append(Spacer(1, 5 * mm))
         body.append(Paragraph("Suggested fixes", styles["sub"]))
-        for remediation in remediations:
-            body.append(_para(f"• {remediation.get('suggestion', '')}", styles["body"]))
+        body.extend(_para(f"• {remediation.get('suggestion', '')}", styles["body"]) for remediation in remediations)
 
     return [*body, Spacer(1, 8 * mm)]
 
 
 def _transformation_rows(transformations: list[dict[str, Any]], styles: dict[str, ParagraphStyle]) -> Table:
-    rows: list[list[Any]] = []
-    for transformation in transformations:
-        rows.append(
-            [
-                _para(transformation.get("label", ""), styles["cell"]),
-                _para(transformation.get("summary", ""), styles["cellMuted"]),
-                _para(transformation.get("timestamp", ""), styles["cellMuted"]),
-            ]
-        )
+    rows: list[list[Any]] = [
+        [
+            _para(transformation.get("label", ""), styles["cell"]),
+            _para(transformation.get("summary", ""), styles["cellMuted"]),
+            _para(transformation.get("timestamp", ""), styles["cellMuted"]),
+        ]
+        for transformation in transformations
+    ]
     return Table(
         rows,
         colWidths=[40 * mm, 94 * mm, 40 * mm],
@@ -474,8 +471,9 @@ def _provenance_section(provenance: dict[str, Any], styles: dict[str, ParagraphS
     if files:
         body.append(Paragraph("Source files", styles["sub"]))
         rows: list[list[Any]] = [["File", "Added"]]
-        for entry in files:
-            rows.append([_para(entry.get("filename", ""), styles["cell"]), _fmt(entry.get("uploaded_at"))])
+        rows.extend(
+            [_para(entry.get("filename", ""), styles["cell"]), _fmt(entry.get("uploaded_at"))] for entry in files
+        )
         body.append(
             Table(rows, colWidths=[124 * mm, 50 * mm], style=_table_style(), repeatRows=1),
         )

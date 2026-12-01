@@ -16,8 +16,7 @@ def make_project(db, owner_id, tmp_path, name, original, current=None):
     working_path = tmp_path / f"{name}_copy.csv"
     save_table_safe(original, original_path)
     save_table_safe(current if current is not None else original, working_path)
-    project = create_project(db, name, str(working_path), "", owner_id)
-    return project
+    return create_project(db, name, str(working_path), "", owner_id)
 
 
 class TestDatasetComparisonEndpoint:

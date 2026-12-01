@@ -177,7 +177,7 @@ def _generated_frame(rows: int = 3000) -> pd.DataFrame:
             "quantity": rng.integers(0, 20, rows),
             "created_at": dates,
         }
-    ).astype({c: "str" for c in ("free_text", "email", "iso_dates", "day_first_dates", "category")})
+    ).astype(dict.fromkeys(("free_text", "email", "iso_dates", "day_first_dates", "category"), "str"))
 
 
 def _all_outputs(df: pd.DataFrame) -> str:

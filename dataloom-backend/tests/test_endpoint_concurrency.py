@@ -311,9 +311,11 @@ def _async_route_offload_offenders() -> list[str]:
                 and call.func.id == "run_in_threadpool"
                 and call.args
             }
-            for child in ast.walk(node):
-                if isinstance(child, ast.Name) and child.id in blocking and child not in offloaded:
-                    offenders.append(f"{path.name}:{child.lineno} {node.name} -> {child.id}")
+            offenders.extend(
+                f"{path.name}:{child.lineno} {node.name} -> {child.id}"
+                for child in ast.walk(node)
+                if isinstance(child, ast.Name) and child.id in blocking and child not in offloaded
+            )
 
     # Guard against the check silently scanning nothing and passing vacuously.
     assert scanned_async_routes >= 3, f"expected to scan several async routes, saw {scanned_async_routes}"

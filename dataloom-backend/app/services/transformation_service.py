@@ -32,8 +32,6 @@ logger = get_logger(__name__)
 class TransformationError(Exception):
     """Raised when a transformation cannot be applied due to invalid input."""
 
-    pass
-
 
 _TRUE_TOKENS = ("true", "1", "yes", "t", "y", "on")
 _FALSE_TOKENS = ("false", "0", "no", "f", "n", "off")
@@ -99,9 +97,9 @@ def get_column_type(df: pd.DataFrame, column: str) -> str:
     if pd.api.types.is_string_dtype(dtype):
         return "string"
     # pandas counts bool as numeric, so check it first
-    elif pd.api.types.is_bool_dtype(dtype):
+    if pd.api.types.is_bool_dtype(dtype):
         return "boolean"
-    elif pd.api.types.is_numeric_dtype(dtype):
+    if pd.api.types.is_numeric_dtype(dtype):
         return "numeric"
     return "unknown"
 
@@ -1609,16 +1607,16 @@ def encode_categorical(
         result_df[target_col] = encoded.astype(float)
         return result_df
 
-    elif method_str == "frequency":
-        total_count = len(non_null)
-        if use_string_keys:
-            freq_map = (non_null.astype(str).value_counts() / total_count).to_dict()
-            encoded = series.astype(str).map(freq_map).where(series.notna(), float("nan"))
-        else:
-            freq_map = (non_null.value_counts() / total_count).to_dict()
-            encoded = series.map(freq_map)
-        result_df[target_col] = encoded.astype(float)
-        return result_df
+    # Only "frequency" is left: unknown methods were rejected above.
+    total_count = len(non_null)
+    if use_string_keys:
+        freq_map = (non_null.astype(str).value_counts() / total_count).to_dict()
+        encoded = series.astype(str).map(freq_map).where(series.notna(), float("nan"))
+    else:
+        freq_map = (non_null.value_counts() / total_count).to_dict()
+        encoded = series.map(freq_map)
+    result_df[target_col] = encoded.astype(float)
+    return result_df
 
 
 def math_transform(
@@ -1694,9 +1692,9 @@ def math_transform(
             raise TransformationError(
                 f"Cannot compute '{func_str}' on column '{column}': contains non-positive values (<= 0)."
             )
-        elif func_str == "log1p" and (non_null <= -1).any():
+        if func_str == "log1p" and (non_null <= -1).any():
             raise TransformationError(f"Cannot compute 'log1p' on column '{column}': contains values <= -1.")
-        elif func_str == "sqrt" and (non_null < 0).any():
+        if func_str == "sqrt" and (non_null < 0).any():
             raise TransformationError(f"Cannot compute 'sqrt' on column '{column}': contains negative values (< 0).")
 
     dispatch = {
@@ -2243,8 +2241,6 @@ def sample_rows(df: pd.DataFrame, sample_size: int, random_seed: int | None = No
 
 class _ExactIntTooLargeError(Exception):
     """Internal: an exact intermediate exceeded _EXACT_INT_BIT_CAP bits."""
-
-    pass
 
 
 # Largest exact integer the overflow re-check will materialise, in bits.

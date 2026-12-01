@@ -190,25 +190,24 @@ def compare_dataframes(
         removed_keys = [key for key in checkpoint_keys if key not in current_positions]
         added_keys = [key for key in current_keys if key not in checkpoint_positions]
         matched_keys = [key for key in current_keys if key in checkpoint_positions]
-        row_changes = []
-        for key in removed_keys:
-            row_changes.append(
-                {
-                    "type": "removed",
-                    "row": _json_value(checkpoint_match_values[checkpoint_positions[key]]),
-                    "checkpoint_index": int(checkpoint_positions[key]),
-                    "current_index": None,
-                }
-            )
-        for key in added_keys:
-            row_changes.append(
-                {
-                    "type": "added",
-                    "row": _json_value(current_match_values[current_positions[key]]),
-                    "checkpoint_index": None,
-                    "current_index": int(current_positions[key]),
-                }
-            )
+        row_changes = [
+            {
+                "type": "removed",
+                "row": _json_value(checkpoint_match_values[checkpoint_positions[key]]),
+                "checkpoint_index": int(checkpoint_positions[key]),
+                "current_index": None,
+            }
+            for key in removed_keys
+        ]
+        row_changes.extend(
+            {
+                "type": "added",
+                "row": _json_value(current_match_values[current_positions[key]]),
+                "checkpoint_index": None,
+                "current_index": int(current_positions[key]),
+            }
+            for key in added_keys
+        )
         pairs = [
             (
                 checkpoint_positions[key],

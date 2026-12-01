@@ -105,7 +105,6 @@ def upgrade() -> None:
     Run manually in development:
         uv run python scripts/seed.py
     """
-    pass
 
 
 def downgrade() -> None:
