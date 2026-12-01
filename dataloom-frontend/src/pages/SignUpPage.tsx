@@ -41,6 +41,7 @@ export default function SignUpPage() {
       showToast("Password is too long (max 72 characters).", "error");
       return;
     }
+
     setSubmitting(true);
     try {
       await signup(email, password);
