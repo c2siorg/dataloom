@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import { LuPlus, LuWorkflow } from "react-icons/lu";
+import { LuPlus, LuWorkflow, LuX } from "react-icons/lu";
 import { getPipelines } from "../../api";
-import type { Pipeline } from "../../api/pipelines";
+import { previewPipelineStep, type Pipeline, type PipelineApplyResult } from "../../api/pipelines";
 import { usePanel } from "../../context/PanelContext";
+import { toStepInputs, usePipelineDraft } from "../../context/PipelineDraftContext";
 import type { WorkspaceTab } from "../../context/WorkspaceTabsContext";
 import { DraftSequence } from "../pipelines/DraftSequence";
 import { EligibilityCheck } from "../pipelines/EligibilityCheck";
@@ -22,7 +23,13 @@ import { STEP_BUILDER_PANEL } from "../pipelines/PipelineStepBuilderPanel";
 export function PipelinesTab() {
   const { projectId } = useParams() as { projectId: string };
   const { openPanel } = usePanel();
+  const { steps } = usePipelineDraft();
   const [pipelines, setPipelines] = useState<Pipeline[]>([]);
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+  const [previewPage, setPreviewPage] = useState(1);
+  const [previewData, setPreviewData] = useState<PipelineApplyResult | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
 
   const loadPipelines = useCallback(async () => {
     try {
@@ -35,6 +42,46 @@ export function PipelinesTab() {
   useEffect(() => {
     loadPipelines();
   }, [loadPipelines]);
+
+  useEffect(() => {
+    if (previewIndex === null || previewIndex >= steps.length) {
+      setPreviewIndex(null);
+      setPreviewData(null);
+      setPreviewError(null);
+      return;
+    }
+    let cancelled = false;
+    setPreviewLoading(true);
+    setPreviewError(null);
+    previewPipelineStep(projectId, toStepInputs(steps), previewIndex, previewPage, 10)
+      .then((res) => {
+        if (!cancelled) setPreviewData(res);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          const msg =
+            (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
+            "Failed to preview step.";
+          setPreviewError(msg);
+          setPreviewData(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setPreviewLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId, steps, previewIndex, previewPage]);
+
+  const handleSelectStep = (index: number) => {
+    if (previewIndex === index) {
+      setPreviewIndex(null);
+    } else {
+      setPreviewPage(1);
+      setPreviewIndex(index);
+    }
+  };
 
   return (
     <div className="flex-1 space-y-8 overflow-auto p-6">
@@ -65,7 +112,85 @@ export function PipelinesTab() {
             <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
               Your pipeline
             </p>
-            <DraftSequence />
+            <DraftSequence selectedIndex={previewIndex} onSelectStep={handleSelectStep} />
+            {previewIndex !== null && (
+              <div className="mt-3 rounded-md border border-app-border p-3">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-xs font-medium text-foreground">
+                    Preview after step {previewIndex + 1}
+                    {previewData?.total_rows !== undefined
+                      ? ` (${previewData.total_rows} rows)`
+                      : ""}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Close step preview"
+                    onClick={() => setPreviewIndex(null)}
+                    className="rounded p-1 text-muted-foreground hover:bg-surface-hover"
+                  >
+                    <LuX className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                {previewLoading && (
+                  <p className="text-xs text-muted-foreground">Loading preview…</p>
+                )}
+                {previewError && <p className="text-xs text-danger">{previewError}</p>}
+                {!previewLoading && previewData && (
+                  <>
+                    <div className="max-h-56 overflow-auto rounded border border-app-border">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-surface-hover text-muted-foreground">
+                          <tr>
+                            {previewData.columns.map((col) => (
+                              <th key={col} className="whitespace-nowrap px-2 py-1 font-medium">
+                                {col}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {previewData.rows.map((row, rIdx) => (
+                            <tr key={rIdx} className="border-t border-app-border">
+                              {row.map((cell, cIdx) => (
+                                <td
+                                  key={cIdx}
+                                  className="whitespace-nowrap px-2 py-1 text-foreground"
+                                >
+                                  {cell === null || cell === undefined ? "" : String(cell)}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {(previewData.total_pages ?? 1) > 1 && (
+                      <div className="mt-2 flex items-center justify-end gap-2 text-xs text-muted-foreground">
+                        <button
+                          type="button"
+                          disabled={previewPage <= 1}
+                          onClick={() => setPreviewPage((p) => Math.max(1, p - 1))}
+                          className="rounded border border-app-border px-2 py-0.5 disabled:opacity-40"
+                        >
+                          Prev
+                        </button>
+                        <span>
+                          Page {previewPage} of {previewData.total_pages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={previewPage >= (previewData.total_pages ?? 1)}
+                          onClick={() => setPreviewPage((p) => p + 1)}
+                          className="rounded border border-app-border px-2 py-0.5 disabled:opacity-40"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </Section>
