@@ -27,6 +27,7 @@ from app.api.dependencies import (
     read_project_df,
 )
 from app.services.file_service import store_added_file
+from app.services.job_service import ensure_no_active_exclusive_job
 from app.services.merge_service import MergeError, analyze_merge, merge_dataframes
 from app.services.project_service import commit_undoable_change, create_project_file
 from app.utils.logging import get_logger
@@ -206,6 +207,7 @@ def execute_project_merge(
 
         return _format_project_response(project, merged_df, page=page, page_size=page_size)
 
+    ensure_no_active_exclusive_job(db, project.project_id)
     # Commit execution under project write lock
     with project_write_lock(project.project_id):
         left_df = read_project_df(project)
@@ -342,9 +344,11 @@ async def execute_file_merge(
     """Merge an uploaded file directly into the current project.
 
     When ``preview=True``, returns the joined dataset without saving the file or modifying state.
-    When ``preview=False``, acquires project write lock, validates the merge, saves the file in
-    inventory, updates the dataset, and logs an undoable change.
+    When ``preview=False``, rejects if an exclusive job is active, acquires project write lock,
+    validates the merge, saves the file in inventory, updates the dataset, and logs an undoable change.
     """
+    if not preview:
+        await run_in_threadpool(ensure_no_active_exclusive_job, db, project.project_id)
     await validate_upload_file(file)
     right_df = await run_in_threadpool(_read_upload_df, file)
     left_keys = _parse_form_keys(left_on)
