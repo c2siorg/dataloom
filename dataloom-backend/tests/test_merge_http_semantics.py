@@ -625,3 +625,366 @@ class TestMergeSuffixValidation:
         columns = response.json()["columns"]
         assert len(columns) == len(set(columns))
         assert "cust_id" in columns and "order_id" in columns
+
+
+class TestMergeAtomicityLocksAndSummary:
+    """Regression coverage for target locking, atomic failure cleanup, and report summaries."""
+
+    def test_project_merge_acquires_target_read_lock(
+        self, client, left_customers_project, right_orders_project, monkeypatch
+    ):
+        """Non-preview project merge must block on project_read_lock while a writer holds target."""
+        import threading
+        from contextlib import contextmanager
+
+        from app.api.endpoints import merges as merges_ep
+        from app.utils.project_locks import project_write_lock
+
+        target_uuid = uuid.UUID(right_orders_project)
+        writer_entered = threading.Event()
+        release_writer = threading.Event()
+        read_lock_requested = threading.Event()
+        read_lock_acquired = threading.Event()
+        merge_finished = threading.Event()
+        worker_errors: list[BaseException] = []
+
+        orig_read_lock = merges_ep.project_read_lock
+
+        @contextmanager
+        def _observed_read_lock(pid):
+            if pid == target_uuid:
+                read_lock_requested.set()
+            with orig_read_lock(pid):
+                if pid == target_uuid:
+                    read_lock_acquired.set()
+                yield
+
+        monkeypatch.setattr(merges_ep, "project_read_lock", _observed_read_lock)
+
+        def _hold_target_write():
+            with project_write_lock(target_uuid):
+                writer_entered.set()
+                release_writer.wait(timeout=5)
+
+        holder = threading.Thread(target=_hold_target_write, daemon=True)
+        holder.start()
+        assert writer_entered.wait(timeout=2)
+
+        def _run_merge():
+            try:
+                res = client.post(
+                    f"/projects/{left_customers_project}/merge",
+                    params={"preview": "false"},
+                    json={
+                        "target_project_id": right_orders_project,
+                        "left_on": ["cust_id"],
+                        "right_on": ["cust_id"],
+                        "how": "inner",
+                    },
+                )
+                assert res.status_code == 200, res.text
+            except BaseException as exc:  # pragma: no cover - surfaced in main thread assertion
+                worker_errors.append(exc)
+            finally:
+                merge_finished.set()
+
+        try:
+            merger = threading.Thread(target=_run_merge, daemon=True)
+            merger.start()
+            # Deterministic wait until merge actually enters project_read_lock(target)
+            assert read_lock_requested.wait(timeout=2)
+            assert not read_lock_acquired.is_set()
+            assert not merge_finished.is_set()
+        finally:
+            release_writer.set()
+
+        assert merge_finished.wait(timeout=5)
+        holder.join(timeout=2)
+        merger.join(timeout=2)
+        assert not worker_errors, f"merge thread raised: {worker_errors[0]!r}"
+        assert read_lock_acquired.is_set()
+
+    def test_self_merge_commit_succeeds_without_deadlock(self, client, left_customers_project):
+        """Self-merging a project with itself must not deadlock on non-reentrant RW locks."""
+        response = client.post(
+            f"/projects/{left_customers_project}/merge",
+            params={"preview": "false"},
+            json={
+                "target_project_id": left_customers_project,
+                "left_on": ["cust_id"],
+                "right_on": ["cust_id"],
+                "how": "inner",
+                "suffixes": ["_a", "_b"],
+            },
+        )
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["total_rows"] == 4
+        assert "name_a" in data["columns"] and "name_b" in data["columns"]
+
+    def test_concurrent_opposite_merges_do_not_deadlock(self, tmp_path, monkeypatch):
+        """Concurrent A->B and B->A commits run the real lock+DB commit path without deadlock."""
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        from sqlmodel import Session, SQLModel, create_engine
+
+        from app.api.endpoints import merges as merges_ep
+        from app.config import get_settings
+        from app.schemas import MergeExecuteRequest
+
+        monkeypatch.setattr(get_settings(), "upload_dir", str(tmp_path / "uploads"))
+        file_engine = create_engine(
+            f"sqlite:///{tmp_path / 'concurrent.db'}",
+            connect_args={"check_same_thread": False, "timeout": 10},
+        )
+        SQLModel.metadata.create_all(bind=file_engine)
+
+        try:
+            owner_id = uuid.uuid4()
+            # Use disjoint non-key columns so either serialization order produces a valid merge
+            path_a = tmp_path / "proj_a.csv"
+            path_b = tmp_path / "proj_b.csv"
+            path_a.write_text("cust_id,name\n1,Alice\n2,Bob\n", encoding="utf-8")
+            path_b.write_text("cust_id,tier\n1,gold\n2,silver\n", encoding="utf-8")
+
+            id_a, id_b = sorted([uuid.uuid4(), uuid.uuid4()])
+            with Session(file_engine) as seed_db:
+                owner = models.User(id=owner_id, email="concurrent@test.com", password_hash="hash")
+                proj_a = models.Project(project_id=id_a, name="proj_a", file_path=str(path_a), owner_id=owner_id)
+                proj_b = models.Project(project_id=id_b, name="proj_b", file_path=str(path_b), owner_id=owner_id)
+                seed_db.add_all([owner, proj_a, proj_b])
+                seed_db.commit()
+
+            start_together = threading.Barrier(2)
+
+            def _merge(left_id, right_id):
+                req = MergeExecuteRequest(
+                    target_project_id=right_id,
+                    left_on=["cust_id"],
+                    right_on=["cust_id"],
+                    how="inner",
+                    suffixes=("_l", "_r"),
+                )
+                with Session(file_engine) as thread_db:
+                    left_proj = thread_db.get(models.Project, left_id)
+                    thread_owner = thread_db.get(models.User, owner_id)
+                    start_together.wait(timeout=2)
+                    return merges_ep.execute_project_merge(
+                        project_id=left_id,
+                        request=req,
+                        preview=False,
+                        page=1,
+                        page_size=50,
+                        project=left_proj,
+                        db=thread_db,
+                        user=thread_owner,
+                    )
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                f1 = pool.submit(_merge, id_a, id_b)
+                f2 = pool.submit(_merge, id_b, id_a)
+                assert f1.result(timeout=10)["total_rows"] == 2
+                assert f2.result(timeout=10)["total_rows"] == 2
+
+            with Session(file_engine) as verify_db:
+                assert verify_db.query(models.ProjectFile).count() == 2
+                assert verify_db.query(models.ProjectChangeLog).count() == 2
+        finally:
+            file_engine.dispose()
+
+    def test_project_merge_failure_rolls_back_project_file_and_unlinks_snapshot(
+        self, client, db, left_customers_project, right_orders_project, monkeypatch
+    ):
+        """If commit_undoable_change fails, no orphan ProjectFile row or snapshot file remains."""
+        from pathlib import Path
+
+        from app.api.endpoints import merges as merges_ep
+        from app.utils import pandas_helpers
+
+        written_paths: list[Path] = []
+        orig_save = pandas_helpers.save_table_safe
+
+        def _tracking_save(df, path):
+            written_paths.append(Path(path))
+            return orig_save(df, path)
+
+        monkeypatch.setattr(merges_ep, "save_table_safe", _tracking_save)
+        monkeypatch.setattr(
+            merges_ep,
+            "commit_undoable_change",
+            lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("simulated commit failure")),
+        )
+
+        with pytest.raises(RuntimeError, match="simulated commit failure"):
+            client.post(
+                f"/projects/{left_customers_project}/merge",
+                params={"preview": "false"},
+                json={
+                    "target_project_id": right_orders_project,
+                    "left_on": ["cust_id"],
+                    "right_on": ["cust_id"],
+                    "how": "inner",
+                },
+            )
+
+        assert written_paths and not written_paths[0].exists()
+        assert (
+            db.query(models.ProjectFile)
+            .filter(models.ProjectFile.project_id == uuid.UUID(left_customers_project))
+            .count()
+            == 0
+        )
+        proj = client.get(f"/projects/get/{left_customers_project}").json()
+        assert proj["columns"] == ["cust_id", "name", "city"]
+
+    def test_project_merge_db_commit_failure_restores_working_copy_and_cleans_up(
+        self, client, db, left_customers_project, right_orders_project, monkeypatch
+    ):
+        """If db.commit fails after save_table_safe wrote the working copy, restore it and unlink snapshot."""
+        from pathlib import Path
+
+        from app.api.endpoints import merges as merges_ep
+        from app.utils import pandas_helpers
+
+        proj_row = db.get(models.Project, uuid.UUID(left_customers_project))
+        assert proj_row is not None
+        working_path = Path(proj_row.file_path)
+        original_bytes = working_path.read_bytes()
+
+        written_snapshots: list[Path] = []
+        orig_save = pandas_helpers.save_table_safe
+
+        def _tracking_save(df, path):
+            written_snapshots.append(Path(path))
+            return orig_save(df, path)
+
+        monkeypatch.setattr(merges_ep, "save_table_safe", _tracking_save)
+
+        saw_merged_working_copy: list[bool] = []
+
+        def _fail_commit():
+            saw_merged_working_copy.append("order_id" in working_path.read_text(encoding="utf-8"))
+            raise RuntimeError("simulated db commit failure")
+
+        monkeypatch.setattr(db, "commit", _fail_commit)
+
+        with pytest.raises(RuntimeError, match="simulated db commit failure"):
+            client.post(
+                f"/projects/{left_customers_project}/merge",
+                params={"preview": "false"},
+                json={
+                    "target_project_id": right_orders_project,
+                    "left_on": ["cust_id"],
+                    "right_on": ["cust_id"],
+                    "how": "inner",
+                },
+            )
+
+        assert saw_merged_working_copy == [True]
+        assert working_path.read_bytes() == original_bytes
+        assert written_snapshots and not written_snapshots[0].exists()
+        assert (
+            db.query(models.ProjectFile)
+            .filter(models.ProjectFile.project_id == uuid.UUID(left_customers_project))
+            .count()
+            == 0
+        )
+        assert (
+            db.query(models.UndoStep).filter(models.UndoStep.project_id == uuid.UUID(left_customers_project)).count()
+            == 0
+        )
+        proj = client.get(f"/projects/get/{left_customers_project}").json()
+        assert proj["columns"] == ["cust_id", "name", "city"]
+
+    def test_file_merge_failure_rolls_back_project_file_and_unlinks_upload(
+        self, client, db, left_customers_project, monkeypatch
+    ):
+        """If file merge fails at commit time, both ProjectFile row and uploaded file are removed."""
+        from pathlib import Path
+
+        from app.api.endpoints import merges as merges_ep
+
+        stored_paths: list[Path] = []
+        orig_store = merges_ep.store_added_file
+
+        def _tracking_store(file):
+            p = orig_store(file)
+            stored_paths.append(Path(p))
+            return p
+
+        monkeypatch.setattr(merges_ep, "store_added_file", _tracking_store)
+        monkeypatch.setattr(
+            merges_ep,
+            "commit_undoable_change",
+            lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("simulated file commit failure")),
+        )
+
+        with pytest.raises(RuntimeError, match="simulated file commit failure"):
+            client.post(
+                f"/projects/{left_customers_project}/merge/file",
+                params={"preview": "false"},
+                files={"file": ("orders.csv", b"cust_id,order_id\n1,1001\n", "text/csv")},
+                data={"left_on": "cust_id", "right_on": "cust_id", "how": "inner"},
+            )
+
+        assert stored_paths and not stored_paths[0].exists()
+        assert (
+            db.query(models.ProjectFile)
+            .filter(models.ProjectFile.project_id == uuid.UUID(left_customers_project))
+            .count()
+            == 0
+        )
+
+    def test_merge_logs_populate_merge_params_and_operation_summary(
+        self, client, db, left_customers_project, right_orders_project
+    ):
+        """Committed merges populate merge_params so operation_summary renders non-empty text without paths."""
+        from app.schemas import OperationType
+        from app.services.transformation_service import operation_summary
+
+        res1 = client.post(
+            f"/projects/{left_customers_project}/merge",
+            params={"preview": "false"},
+            json={
+                "target_project_id": right_orders_project,
+                "left_on": ["cust_id"],
+                "right_on": ["cust_id"],
+                "how": "inner",
+            },
+        )
+        assert res1.status_code == 200, res1.text
+
+        proj_log = (
+            db.query(models.ProjectChangeLog)
+            .filter(models.ProjectChangeLog.project_id == uuid.UUID(left_customers_project))
+            .order_by(models.ProjectChangeLog.change_log_id.desc())
+            .first()
+        )
+        assert proj_log is not None
+        assert "merge_params" in proj_log.action_details
+        assert "file_path" not in proj_log.action_details["merge_params"]
+        proj_summary = operation_summary(OperationType.mergeDataset, proj_log.action_details)
+        assert "orders" in proj_summary
+        assert "inner" in proj_summary
+        assert "cust_id" in proj_summary
+        assert "uploads" not in proj_summary
+
+        res2 = client.post(
+            f"/projects/{left_customers_project}/merge/file",
+            params={"preview": "false"},
+            files={"file": ("extra_info.csv", b"cust_id,tier\n1,gold\n", "text/csv")},
+            data={"left_on": "cust_id", "right_on": "cust_id", "how": "left"},
+        )
+        assert res2.status_code == 200, res2.text
+
+        file_log = (
+            db.query(models.ProjectChangeLog)
+            .filter(models.ProjectChangeLog.project_id == uuid.UUID(left_customers_project))
+            .order_by(models.ProjectChangeLog.change_log_id.desc())
+            .first()
+        )
+        file_summary = operation_summary(OperationType.mergeDataset, file_log.action_details)
+        assert "extra_info.csv" in file_summary
+        assert "left" in file_summary
+        assert "uploads" not in file_summary
