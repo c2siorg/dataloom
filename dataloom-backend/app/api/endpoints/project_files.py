@@ -25,6 +25,7 @@ from app import database, models, schemas
 from app.api.dependencies import get_project_or_404, load_project_df, read_project_df
 from app.services.append_service import analyze_append, append_dataframes
 from app.services.file_service import store_added_file
+from app.services.job_service import ensure_no_active_exclusive_job
 from app.services.project_service import (
     commit_undoable_change,
     create_project_file,
@@ -165,9 +166,10 @@ async def add_file(
 
     Stores the file in the project's inventory, appends its rows onto the
     working copy (columns unioned, gaps left empty), and logs a replayable
-    ``addFile`` operation.
+    ``addFile`` operation. Answers 409 while a job is rewriting the project.
     """
     logger.info("Add file request: project=%s, file=%s", project.project_id, file.filename)
+    await run_in_threadpool(ensure_no_active_exclusive_job, db, project.project_id)
     await validate_upload_file(file)
 
     filename = file.filename
@@ -218,8 +220,10 @@ def reappend_project_file(
     """Append an inventory file's rows to the project again.
 
     For restoring a file whose rows were removed by revert/undo — the stored
-    file is immutable, so the append is identical to the original one.
+    file is immutable, so the append is identical to the original one. Answers
+    409 while a job is rewriting the project.
     """
+    ensure_no_active_exclusive_job(db, project.project_id)
     project_file = get_project_file(db, file_id, project.project_id)
     if project_file is None:
         raise HTTPException(status_code=404, detail="Project file not found")
