@@ -55,11 +55,15 @@ docker-compose up                  # Start all services (db, backend, frontend)
 
 ```
 app/main.py              → FastAPI app, CORS, lifespan (auto-runs Alembic migrations on startup)
-app/api/endpoints/       → Route handlers (projects, transformations, user_logs)
+app/api/endpoints/       → Route handlers (auth, jobs, merges, pipelines, profiling, project_files, projects, quality, reports, transformations, user_logs)
 app/api/dependencies.py  → Shared FastAPI deps (get_project_or_404)
 app/services/            → Business logic layer
   project_service.py     → CRUD + checkpoint creation
-  transformation_service.py → Pure DataFrame transforms (no side effects)
+  transformation_service/ → Pure DataFrame transforms (no side effects); __init__ re-exports the public API
+    common.py            → TransformationError, column lookup, bool parsing, shared dtype helpers
+    rows_columns.py, cleaning.py, numeric.py, reshape.py, formula.py, combine.py → the transforms, by topic
+    registry.py          → TRANSFORMATION_REGISTRY: OperationType → function name, label, params; replay
+  (other *_service.py   → auth, merge, pipeline, replay, profiling, quality, report, visualization, ...)
   file_service.py        → Upload storage, original/copy file management
   job_service.py         → Job rows: create under the 409/429 limits, transitions, recovery, purge
 app/jobs/                → Background jobs, executed in-process off the request path
@@ -70,8 +74,8 @@ app/utils/
   security.py            → Filename sanitization, upload validation, query injection prevention, error redaction
   pandas_helpers.py      → Safe CSV I/O, DataFrame-to-response conversion
   df_cache.py            → Process-local LRU cache of parsed DataFrames, keyed on path/mtime/size
-app/models.py            → SQLModel ORM (Project, ProjectChangeLog, Checkpoint, UndoStep)
-app/schemas.py           → Pydantic request/response schemas + enums
+app/models.py            → SQLModel ORM (User, PasswordResetToken, Project, ProjectFile, ProjectChangeLog, UndoStep, Checkpoint, Pipeline, PipelineStep, Job)
+app/schemas/             → Pydantic request/response schemas + enums, by area (enums, transforms, projects, analysis, auth, pipelines, merges); __init__ re-exports all
 app/config.py            → Pydantic BaseSettings with @lru_cache (get_settings())
 app/database.py          → SQLModel engine + get_db session generator
 ```
@@ -83,6 +87,8 @@ app/database.py          → SQLModel engine + get_db session generator
 **Preview before persist.** A preview lives only in frontend state, so a reload (`GET /projects/get/{id}`) and a CSV export both read the working copy and an unsaved preview is discarded. Apply issues `preview=true`; Save Changes reissues the same payload with `preview=false`, and that second call is the one that persists.
 
 **Slow writes run as jobs.** A pipeline Run and a revert can outlast the frontend's 30 s timeout, so `POST /projects/{id}/jobs` returns 202 and the work runs on `app/jobs/runner.py`'s thread pool, started and stopped by the lifespan. The workers are threads, not processes, because `project_locks` and `df_cache` are process-local. A job takes the same `project_write_lock`, in the same order, as the sync endpoint, and calls the same service function (`pipeline_service.apply_pipeline_to_project`, `project_service.revert_project`), passing plain `on_step` / `before_commit` callables for progress and cancel. Services import nothing job-related. Cancel is honoured between steps and never after `before_commit`, so a cancelled job changed nothing. At most one exclusive (write) job is active per project, enforced by a partial unique index; while one is, the sync `/apply`, `/revert` and `/reset`, project delete and account delete answer 409 with `active_job_id`. Startup marks jobs left `queued`/`running` as failed ("Interrupted by a server restart"). Errors pass through `safe_transformation_error_detail` / `safe_http_exception_detail` before they are stored.
+
+**Adding a transformation** touches four places: an `OperationType` member (`schemas/enums.py`), a params model and its `TransformationInput` field (`schemas/transforms.py`), the function in the matching `transformation_service/` topic module plus its export in that package's `__init__`, and a `TRANSFORMATION_REGISTRY` entry (`registry.py`; import fails if an `OperationType` has none). The registry stores function *names* and resolves them on the package, so tests can monkeypatch `transformation_service.<fn>`.
 
 **Transformation service functions are pure** — they take a DataFrame and return a new DataFrame. Side effects (saving to disk, logging) are handled by the endpoint layer.
 
@@ -153,7 +159,7 @@ The single `/transform` endpoint dispatches to basic or complex handlers based o
 
 ## Conventions
 
-- Backend linting: Ruff with rules `E, F, I, UP, B, SIM`, line length 120, Python 3.12 target
+- Backend linting: Ruff with rules `E, F, I, UP, B, SIM, PERF, C4, RET, PIE`, line length 120, Python 3.12 target
 - Backend formatting: Ruff format, double quotes
 - Frontend linting: ESLint with react/react-hooks/react-refresh plugins
 - Frontend formatting: Prettier

@@ -176,7 +176,7 @@ Test files are in `e2e/` at the repository root. Import `{ test, expect }` from 
 - **Ruff** is used for linting and formatting. Run `uv run ruff check .` and `uv run ruff format .` from the backend directory.
 - Use type hints for function signatures.
 - Keep API endpoints in `app/api/endpoints/` and data models in `app/models.py`.
-- Use Pydantic schemas in `app/schemas.py` for request/response validation.
+- Use Pydantic schemas in `app/schemas/` for request/response validation.
 
 ## Reporting Bugs
 
