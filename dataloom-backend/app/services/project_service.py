@@ -66,6 +66,8 @@ def create_project_file(
     project_id: uuid.UUID,
     file_path: str,
     original_filename: str,
+    *,
+    commit: bool = True,
 ) -> models.ProjectFile:
     """Record an added file in a project's inventory.
 
@@ -74,6 +76,8 @@ def create_project_file(
         project_id: The project the file was added to.
         file_path: Path to the stored immutable file.
         original_filename: The filename as uploaded by the user.
+        commit: Whether to commit immediately; callers inside a larger
+            unit of work pass ``False`` to flush instead.
 
     Returns:
         The created ProjectFile model instance.
@@ -84,8 +88,11 @@ def create_project_file(
         original_filename=original_filename,
     )
     db.add(project_file)
-    db.commit()
-    db.refresh(project_file)
+    if commit:
+        db.commit()
+        db.refresh(project_file)
+    else:
+        db.flush()
     logger.info("Added project file: id=%s, project_id=%s, name=%s", project_file.id, project_id, original_filename)
     return project_file
 
