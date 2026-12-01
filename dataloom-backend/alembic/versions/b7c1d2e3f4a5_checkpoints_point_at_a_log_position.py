@@ -37,38 +37,16 @@ def upgrade() -> None:
       ``checkpoint_id`` was set to NULL) are absorbed into the next checkpoint's
       position, so that checkpoint now replays rows it previously skipped.
 
-    The position query is deliberately not filtered by project: ``change_log_id``
-    is one global autoincrement, so "the highest id written by the checkpoint's
-    time" is already a correct cutoff for every project. Run this against a copy
-    of the production database before deploying; the test suite uses SQLite,
-    which does not enforce the foreign key this migration creates.
+    The position query is filtered by project. ``change_log_id`` is one global
+    autoincrement, so an unfiltered "highest id by this time" would usually be
+    another project's row: replay would then find no row at that position, and
+    the foreign key would tie the checkpoint to a project it does not belong to.
+    Run this against a copy of the production database before deploying; the
+    test suite uses SQLite, which does not enforce the foreign key this
+    migration creates.
     """
     op.add_column("checkpoints", sa.Column("log_position", sa.Integer(), nullable=True))
-
-    checkpoints = sa.table(
-        "checkpoints",
-        sa.column("id", sa.Uuid()),
-        sa.column("created_at", sa.DateTime()),
-        sa.column("log_position", sa.Integer()),
-    )
-    user_logs = sa.table(
-        "user_logs",
-        sa.column("change_log_id", sa.Integer()),
-        sa.column("timestamp", sa.DateTime()),
-    )
-
-    bind = op.get_bind()
-    checkpoint_rows = bind.execute(
-        sa.select(checkpoints.c.id, checkpoints.c.created_at).order_by(checkpoints.c.created_at)
-    ).all()
-    for checkpoint_id, created_at in checkpoint_rows:
-        # change_log_id is one global autoincrement, so the highest id written by
-        # this time is a correct cutoff for every project, not just this
-        # checkpoint's.
-        position = bind.execute(
-            sa.select(sa.func.max(user_logs.c.change_log_id)).where(user_logs.c.timestamp <= created_at)
-        ).scalar()
-        bind.execute(checkpoints.update().where(checkpoints.c.id == checkpoint_id).values(log_position=position))
+    backfill_log_positions(op.get_bind())
 
     op.create_foreign_key(
         "checkpoints_log_position_fkey",
@@ -84,6 +62,37 @@ def upgrade() -> None:
         if foreign_key["constrained_columns"] == ["checkpoint_id"]:
             op.drop_constraint(foreign_key["name"], "user_logs", type_="foreignkey")
     op.drop_column("user_logs", "checkpoint_id")
+
+
+def backfill_log_positions(bind) -> None:
+    """Set each checkpoint's position to its project's last log row written by then."""
+    checkpoints = sa.table(
+        "checkpoints",
+        sa.column("id", sa.Uuid()),
+        sa.column("project_id", sa.Uuid()),
+        sa.column("created_at", sa.DateTime()),
+        sa.column("log_position", sa.Integer()),
+    )
+    user_logs = sa.table(
+        "user_logs",
+        sa.column("change_log_id", sa.Integer()),
+        sa.column("project_id", sa.Uuid()),
+        sa.column("timestamp", sa.DateTime()),
+    )
+
+    checkpoint_rows = bind.execute(
+        sa.select(checkpoints.c.id, checkpoints.c.project_id, checkpoints.c.created_at).order_by(
+            checkpoints.c.created_at
+        )
+    ).all()
+    for checkpoint_id, project_id, created_at in checkpoint_rows:
+        position = bind.execute(
+            sa.select(sa.func.max(user_logs.c.change_log_id)).where(
+                user_logs.c.project_id == project_id,
+                user_logs.c.timestamp <= created_at,
+            )
+        ).scalar()
+        bind.execute(checkpoints.update().where(checkpoints.c.id == checkpoint_id).values(log_position=position))
 
 
 def downgrade() -> None:
