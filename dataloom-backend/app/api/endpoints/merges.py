@@ -11,7 +11,8 @@ from __future__ import annotations
 import shutil
 import tempfile
 import uuid
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
@@ -36,7 +37,7 @@ from app.utils.pandas_helpers import (
     read_table_safe,
     save_table_safe,
 )
-from app.utils.project_locks import project_write_lock
+from app.utils.project_locks import project_read_lock, project_write_lock
 from app.utils.security import resolve_upload_path, sanitize_filename, validate_upload_file
 
 logger = get_logger(__name__)
@@ -55,6 +56,71 @@ def _format_project_response(project: models.Project, df, page: int, page_size: 
         **resp,
         **pagination,
     }
+
+
+@contextmanager
+def _project_merge_locks(left_id: uuid.UUID, right_id: uuid.UUID) -> Iterator[None]:
+    """Acquire left write lock and (when distinct) right read lock in UUID order.
+
+    Ordering locks by project ID prevents ABBA deadlocks on concurrent opposite-direction
+    merges, while acquiring only the write lock on self-merges prevents self-deadlock on the
+    non-reentrant per-project RW lock.
+    """
+    if left_id == right_id:
+        with project_write_lock(left_id):
+            yield
+        return
+
+    locks = sorted(
+        [(left_id, project_write_lock), (right_id, project_read_lock)],
+        key=lambda item: item[0],
+    )
+    with ExitStack() as stack:
+        for pid, lock_fn in locks:
+            stack.enter_context(lock_fn(pid))
+        yield
+
+
+def _persist_merge_commit(
+    db: Session,
+    project: models.Project,
+    merged_df,
+    stored_path: Path,
+    original_filename: str,
+    merge_params: dict,
+    extra_details: dict,
+) -> None:
+    """Stage ProjectFile and commit merge atomically, removing stored_path on any failure."""
+    try:
+        project_file = create_project_file(
+            db,
+            project.project_id,
+            str(stored_path),
+            original_filename,
+            commit=False,
+        )
+        action_details = {
+            "merge_params": merge_params,
+            **extra_details,
+            "project_file_id": str(project_file.id),
+            "file_path": str(stored_path),
+            "left_on": merge_params["left_on"],
+            "right_on": merge_params["right_on"],
+            "how": merge_params["how"],
+            "suffixes": merge_params["suffixes"],
+            "result_rows": len(merged_df),
+        }
+        commit_undoable_change(
+            db,
+            project,
+            merged_df,
+            [(schemas.OperationType.mergeDataset, action_details)],
+        )
+    except Exception:
+        db.rollback()
+        with suppress(FileNotFoundError):
+            stored_path.unlink()
+        raise
 
 
 def _read_upload_df(file: UploadFile):
@@ -206,10 +272,11 @@ def execute_project_merge(
 
         return _format_project_response(project, merged_df, page=page, page_size=page_size)
 
-    # Commit execution under project write lock
-    with project_write_lock(project.project_id):
+    # Commit execution under deterministic project locks
+    with _project_merge_locks(project.project_id, target_project.project_id):
         left_df = read_project_df(project)
-        right_df = read_project_df(target_project)
+        is_self_merge = target_project.project_id == project.project_id
+        right_df = left_df.copy() if is_self_merge else read_project_df(target_project)
         try:
             merged_df = merge_dataframes(
                 left_df,
@@ -228,32 +295,34 @@ def execute_project_merge(
         clean_target_name = sanitize_filename(f"{target_project.name}_merged.csv")
         snapshot_filename = f"{uuid.uuid4().hex}_{clean_target_name}"
         snapshot_path = resolve_upload_path(snapshot_filename)
-        save_table_safe(right_df, snapshot_path)
+        try:
+            save_table_safe(right_df, snapshot_path)
+        except Exception:
+            with suppress(FileNotFoundError):
+                snapshot_path.unlink()
+            raise
 
-        project_file = create_project_file(
-            db,
-            project.project_id,
-            str(snapshot_path),
-            f"{target_project.name}.csv",
-        )
-
-        action_details = {
-            "target_project_id": str(request.target_project_id),
-            "target_project_name": target_project.name,
-            "project_file_id": str(project_file.id),
-            "file_path": str(snapshot_path),
+        how_str = request.how.value if hasattr(request.how, "value") else str(request.how)
+        merge_params = {
+            "target": target_project.name,
+            "how": how_str,
             "left_on": request.left_on,
             "right_on": request.right_on,
-            "how": request.how.value if hasattr(request.how, "value") else str(request.how),
             "suffixes": list(request.suffixes),
-            "max_rows_limit": request.max_rows_limit,
-            "result_rows": len(merged_df),
         }
-        commit_undoable_change(
+        extra_details = {
+            "target_project_id": str(request.target_project_id),
+            "target_project_name": target_project.name,
+            "max_rows_limit": request.max_rows_limit,
+        }
+        _persist_merge_commit(
             db,
             project,
             merged_df,
-            [(schemas.OperationType.mergeDataset, action_details)],
+            snapshot_path,
+            f"{target_project.name}.csv",
+            merge_params,
+            extra_details,
         )
 
         return _format_project_response(project, merged_df, page=page, page_size=page_size)
@@ -293,28 +362,26 @@ def _commit_file_merge(
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
 
-        project_file = create_project_file(
-            db,
-            project.project_id,
-            str(stored_path),
-            file.filename or "merged_file.csv",
-        )
-
-        action_details = {
-            "project_file_id": str(project_file.id),
-            "file_path": str(stored_path),
-            "filename": file.filename,
+        how_str = how.value if hasattr(how, "value") else str(how)
+        original_filename = file.filename or "merged_file.csv"
+        merge_params = {
+            "file": original_filename,
+            "how": how_str,
             "left_on": left_keys,
             "right_on": right_keys,
-            "how": how.value if hasattr(how, "value") else str(how),
             "suffixes": list(suffixes),
-            "result_rows": len(merged_df),
         }
-        commit_undoable_change(
+        extra_details = {
+            "filename": file.filename,
+        }
+        _persist_merge_commit(
             db,
             project,
             merged_df,
-            [(schemas.OperationType.mergeDataset, action_details)],
+            stored_path,
+            original_filename,
+            merge_params,
+            extra_details,
         )
 
         return _format_project_response(project, merged_df, page=page, page_size=page_size)
