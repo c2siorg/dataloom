@@ -48,6 +48,8 @@ class OperationType(StrEnum):
     encodeCategorical = "encodeCategorical"
     mathTransform = "mathTransform"
     binNumeric = "binNumeric"
+    splitCol = "splitCol"
+    concatCols = "concatCols"
 
 
 class DropDup(StrEnum):

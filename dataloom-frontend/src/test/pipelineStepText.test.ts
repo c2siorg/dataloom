@@ -11,6 +11,8 @@ describe("stepLabel", () => {
     expect(stepLabel("advQueryFilter")).toBe("Advanced query");
     expect(stepLabel("dropNa")).toBe("Drop missing");
     expect(stepLabel("standardizeCase")).toBe("Standardize case");
+    expect(stepLabel("splitCol")).toBe("Split column");
+    expect(stepLabel("concatCols")).toBe("Concatenate columns");
   });
 
   it("falls back to the raw action type when unknown", () => {
@@ -69,6 +71,30 @@ describe("stepSummary", () => {
       standardize_case_params: { column: "city", case_type: "title" },
     };
     expect(stepSummary("standardizeCase", details)).toBe("city → title");
+  });
+
+  it("summarizes splitCol as `column → new_columns`", () => {
+    const details = {
+      operation_type: "splitCol",
+      split_col_params: {
+        column: "full_name",
+        delimiter: ", ",
+        new_columns: ["last_name", "first_name"],
+      },
+    };
+    expect(stepSummary("splitCol", details)).toBe("full_name → last_name, first_name");
+  });
+
+  it("summarizes concatCols as `col1 + col2 → new_column`", () => {
+    const details = {
+      operation_type: "concatCols",
+      concat_cols_params: {
+        columns: ["first_name", "last_name"],
+        separator: " ",
+        new_column: "full_name",
+      },
+    };
+    expect(stepSummary("concatCols", details)).toBe("first_name + last_name → full_name");
   });
 
   it("returns an empty string when there is nothing legible", () => {

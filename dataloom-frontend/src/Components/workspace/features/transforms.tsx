@@ -3,6 +3,7 @@ import {
   LuCalendar,
   LuCaseSensitive,
   LuCode,
+  LuCombine,
   LuCopyMinus,
   LuDice5,
   LuEraser,
@@ -15,6 +16,7 @@ import {
   LuScissors,
   LuSigma,
   LuSlidersHorizontal,
+  LuSplit,
   LuTable2,
 } from "react-icons/lu";
 import FilterForm from "../../forms/FilterForm";
@@ -34,6 +36,8 @@ import DropNaForm from "../../forms/DropNaForm";
 import SampleRowsForm from "../../forms/SampleRowsForm";
 import FormulaColumnForm from "../../forms/FormulaColumnForm";
 import HandleOutliersForm from "../../forms/HandleOutliersForm";
+import SplitColumnForm from "../../forms/SplitColumnForm";
+import ConcatColumnsForm from "../../forms/ConcatColumnsForm";
 import { registerFeature } from "../featureRegistry";
 
 /**
@@ -62,6 +66,8 @@ registerFeature({
     { name: "PivotTableForm", title: "Pivot Table", component: PivotTableForm },
     { name: "MeltForm", title: "Melt (Unpivot)", component: MeltForm },
     { name: "HandleOutliersForm", title: "Handle Outliers", component: HandleOutliersForm },
+    { name: "SplitColumnForm", title: "Split Column", component: SplitColumnForm },
+    { name: "ConcatColumnsForm", title: "Concatenate Columns", component: ConcatColumnsForm },
   ],
   menu: [
     // Data ▸ Transform
@@ -218,6 +224,28 @@ registerFeature({
       disabledInPreview: true,
       activePanel: "StandardizeCaseForm",
       hover: "Standardize text casing in one or all string columns.",
+    },
+    {
+      ribbon: "Data",
+      group: "Transform",
+      order: 13,
+      label: "Split Col",
+      icon: LuSplit,
+      action: { togglePanel: "SplitColumnForm" },
+      disabledInPreview: true,
+      activePanel: "SplitColumnForm",
+      hover: "Split a text column into multiple columns on a delimiter.",
+    },
+    {
+      ribbon: "Data",
+      group: "Transform",
+      order: 14,
+      label: "Concat Cols",
+      icon: LuCombine,
+      action: { togglePanel: "ConcatColumnsForm" },
+      disabledInPreview: true,
+      activePanel: "ConcatColumnsForm",
+      hover: "Combine two or more columns into a new column with a separator.",
     },
     // Data ▸ Query
     {
