@@ -49,11 +49,20 @@ def test_missing_limit_falls_back_to_default(monkeypatch, left_df, right_file):
 
 
 def test_registry_extracts_limit_from_action_details():
-    """build_args maps the logged max_rows_limit to the apply_merge_dataset argument."""
+    """build_args maps the logged max_rows_limit across legacy flat logs and merge_params logs."""
     spec = TRANSFORMATION_REGISTRY[OperationType.mergeDataset]
 
     args = spec.build_args({"file_path": "p", "left_on": ["k"], "right_on": ["k"], "how": "inner", "max_rows_limit": 7})
-    assert args[-1] == 7
+    assert args == ("p", ["k"], ["k"], "inner", ("_left", "_right"), 7)
+
+    structured = spec.build_args(
+        {
+            "file_path": "p",
+            "max_rows_limit": 7,
+            "merge_params": {"target": "orders", "how": "left", "left_on": ["k"], "right_on": ["k"]},
+        }
+    )
+    assert structured == ("p", ["k"], ["k"], "left", ("_left", "_right"), 7)
 
     legacy = spec.build_args({"file_path": "p", "left_on": ["k"], "right_on": ["k"], "how": "inner"})
     assert legacy[-1] is None
