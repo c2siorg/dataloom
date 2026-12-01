@@ -77,6 +77,29 @@ def check_steps(
     )
 
 
+@router.post("/preview-step", response_model=schemas.BasicQueryResponse)
+def preview_step(
+    body: schemas.PipelinePreviewStepRequest,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=100),
+    db: Session = Depends(database.get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    """Preview the dataset after applying draft steps ``0..step_index`` (paginated, non-mutating)."""
+    project = fetch_owned_project(db, body.project_id, current_user)
+    df = load_project_df(project)
+    steps = [(step.action_type, step.action_details) for step in body.steps]
+    result_df = pipeline_service.preview_steps_up_to(df, steps, body.step_index)
+    paged_df, pagination_meta = paginate_dataframe(result_df, page, page_size)
+    resp = dataframe_to_response(paged_df)
+    return {
+        "project_id": project.project_id,
+        "operation_type": "pipelinePreview",
+        **resp,
+        **pagination_meta,
+    }
+
+
 @router.post("/{pipeline_id}/check", response_model=schemas.PipelineCompatibilityResponse)
 def check_pipeline(
     pipeline_id: uuid.UUID,
