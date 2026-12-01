@@ -496,3 +496,64 @@ class TestDeleteOrderWithForeignKeysEnforced:
                 assert session.query(models.ProjectChangeLog).count() == 0
         finally:
             engine.dispose()
+
+
+class TestLogPositionBackfill:
+    """The b7c1d2e3f4a5 backfill must only point a checkpoint at its own project's rows."""
+
+    def test_interleaved_projects_get_their_own_positions(self):
+        import importlib.util
+        from datetime import datetime
+        from pathlib import Path
+
+        path = Path(__file__).parents[1] / "alembic/versions/b7c1d2e3f4a5_checkpoints_point_at_a_log_position.py"
+        spec = importlib.util.spec_from_file_location("log_position_migration", path)
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+
+        engine = create_engine("sqlite://", poolclass=sa.pool.StaticPool)
+        meta = sa.MetaData()
+        checkpoints = sa.Table(
+            "checkpoints",
+            meta,
+            sa.Column("id", sa.Uuid, primary_key=True),
+            sa.Column("project_id", sa.Uuid),
+            sa.Column("created_at", sa.DateTime),
+            sa.Column("log_position", sa.Integer),
+        )
+        user_logs = sa.Table(
+            "user_logs",
+            meta,
+            sa.Column("change_log_id", sa.Integer, primary_key=True),
+            sa.Column("project_id", sa.Uuid),
+            sa.Column("timestamp", sa.DateTime),
+        )
+        meta.create_all(engine)
+
+        a, b = uuid.uuid4(), uuid.uuid4()
+        t = [datetime(2026, 10, 1, 12, 0, s) for s in range(6)]
+        early_a, late_a, only_b, empty_b = (uuid.uuid4() for _ in range(4))
+        with engine.begin() as conn:
+            # Rows 1..4 alternate between the projects, so the global max is usually the other project's.
+            conn.execute(
+                user_logs.insert(),
+                [
+                    {"change_log_id": 1, "project_id": a, "timestamp": t[0]},
+                    {"change_log_id": 2, "project_id": b, "timestamp": t[1]},
+                    {"change_log_id": 3, "project_id": a, "timestamp": t[2]},
+                    {"change_log_id": 4, "project_id": b, "timestamp": t[3]},
+                ],
+            )
+            conn.execute(
+                checkpoints.insert(),
+                [
+                    {"id": early_a, "project_id": a, "created_at": t[1]},
+                    {"id": late_a, "project_id": a, "created_at": t[5]},
+                    {"id": only_b, "project_id": b, "created_at": t[2]},
+                    {"id": empty_b, "project_id": b, "created_at": t[0]},
+                ],
+            )
+            migration.backfill_log_positions(conn)
+            positions = dict(conn.execute(sa.select(checkpoints.c.id, checkpoints.c.log_position)).all())
+
+        assert positions == {early_a: 1, late_a: 3, only_b: 2, empty_b: None}
