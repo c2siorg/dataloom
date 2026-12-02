@@ -304,6 +304,38 @@ class BinNumericParams(BaseModel):
         return self
 
 
+class RegexAction(StrEnum):
+    """Supported regular-expression actions for text columns."""
+
+    replace = "replace"
+    extract = "extract"
+    match = "match"
+
+
+class RegexTransformParams(BaseModel):
+    """Parameters for regex-based replace, extract, or match on a text column."""
+
+    column: str
+    action: RegexAction = RegexAction.replace
+    pattern: str = Field(min_length=1, max_length=500)
+    replacement: str = ""
+    case_sensitive: bool = True
+    output_column: str | None = None
+
+    @field_validator("pattern")
+    @classmethod
+    def validate_regex_pattern(cls, v: str) -> str:
+        import re
+
+        if not v:
+            raise ValueError("pattern must not be empty")
+        try:
+            re.compile(v)
+        except re.error as err:
+            raise ValueError(f"Invalid regular expression: {err}") from err
+        return v
+
+
 class TrimWhitespaceParams(BaseModel):
     """Parameters for trimming whitespace from columns."""
 
@@ -456,6 +488,7 @@ class TransformationInput(BaseModel):
     encode_categorical_params: EncodeCategoricalParams | None = None
     math_transform_params: MathTransformParams | None = None
     bin_numeric_params: BinNumericParams | None = None
+    regex_transform_params: RegexTransformParams | None = None
 
 
 class BasicQueryResponse(BaseModel):

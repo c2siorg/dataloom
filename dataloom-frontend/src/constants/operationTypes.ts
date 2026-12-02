@@ -65,3 +65,5 @@ export const ENCODE_CATEGORICAL = "encodeCategorical";
 export const MATH_TRANSFORM = "mathTransform";
 /** Numeric binning and discretization operations */
 export const BIN_NUMERIC = "binNumeric";
+/** Apply regular-expression replace, extract, or match */
+export const REGEX_TRANSFORM = "regexTransform";
