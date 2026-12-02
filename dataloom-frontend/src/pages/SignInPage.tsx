@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
-import { CornerDownLeft } from "lucide-react";
+import { CornerDownLeft, Eye, EyeOff } from "lucide-react";
 import AuthLayout from "../Components/auth/AuthLayout";
 import DataLoomLogo from "../Components/common/DataLoomLogo";
 import { useAuth } from "../context/AuthContext";
@@ -93,9 +93,13 @@ export default function SignInPage() {
               <button
                 type="button"
                 onClick={() => setShowPassword((visible) => !visible)}
-                className="absolute inset-y-0 right-0 flex items-center pr-3 text-xs font-medium tracking-wide text-gray-400 transition-colors hover:text-gray-600"
+                className="absolute inset-y-0 right-0 flex items-center pr-3 text-xs font-medium tracking-wide text-gray-400 transition-colors hover:text-gray-600 cursor-pointer"
               >
-                {showPassword ? "Hide" : "Show"}
+                {showPassword ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
               </button>
             </div>
             <div className="mt-2 flex justify-end">
