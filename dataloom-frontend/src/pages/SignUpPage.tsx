@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
-import { CornerDownLeft } from "lucide-react";
+import { CornerDownLeft, Eye, EyeOff } from "lucide-react";
 import AuthLayout from "../Components/auth/AuthLayout";
 import PasswordStrengthMeter from "../Components/auth/PasswordStrengthMeter";
 import DataLoomLogo from "../Components/common/DataLoomLogo";
@@ -103,9 +103,13 @@ export default function SignUpPage() {
               <button
                 type="button"
                 onClick={() => setShowPassword((visible) => !visible)}
-                className="absolute inset-y-0 right-0 flex items-center pr-3 text-xs font-medium tracking-wide text-muted-foreground transition-colors hover:text-foreground"
+                className="absolute inset-y-0 right-0 flex items-center pr-3 text-xs font-medium tracking-wide text-muted-foreground transition-colors hover:text-foreground cursor-pointer"
               >
-                {showPassword ? "Hide" : "Show"}
+                {showPassword ? (
+                  <EyeOff className="h-4 w-4" />
+                ) : (
+                  <Eye className="h-4 w-4" />
+                )}
               </button>
             </div>
             <PasswordStrengthMeter password={password} />
