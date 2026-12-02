@@ -12,7 +12,7 @@ from app.services.file_service import get_original_path
 from app.services.job_service import ensure_no_active_exclusive_job
 from app.services.project_service import delete_checkpoint, get_checkpoints
 from app.utils.pandas_helpers import read_table_safe
-from app.utils.project_locks import project_write_lock
+from app.utils.project_locks import project_read_lock, project_write_lock
 
 router = APIRouter()
 
@@ -96,7 +96,8 @@ def compare_checkpoint(
     except Exception as exc:
         raise HTTPException(status_code=400, detail="Unable to reconstruct checkpoint dataset") from exc
 
-    current_df = read_table_safe(Path(project.file_path))
+    with project_read_lock(project.project_id):
+        current_df = read_table_safe(Path(project.file_path))
 
     try:
         result = compare_dataframes(

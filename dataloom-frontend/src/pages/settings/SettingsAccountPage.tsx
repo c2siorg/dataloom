@@ -18,23 +18,14 @@ import { useNavigate } from "react-router-dom";
 import { useToast } from "../../context/ToastContext";
 import type { User } from "./types";
 import Button from "../../Components/common/Button";
+import { getErrorMessage as parseErrorMessage } from "../../utils/errorUtils";
 
 const INPUT_CLASS =
   "block w-full rounded-lg border border-app-border bg-background px-3.5 py-2.5 text-sm text-foreground " +
   "placeholder-muted-foreground focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent";
 
-const getErrorMessage = (error: unknown, fallback: string): string => {
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "response" in error &&
-    typeof (error as { response?: unknown }).response === "object" &&
-    (error as { response?: { data?: { detail?: string } } }).response?.data?.detail
-  ) {
-    return (error as { response: { data: { detail: string } } }).response.data.detail;
-  }
-  return fallback;
-};
+const getErrorMessage = (error: unknown, fallback: string): string =>
+  parseErrorMessage(error, fallback);
 
 export default function SettingsAccountPage() {
   const [user, setUser] = useState<User | null>(null);

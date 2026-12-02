@@ -11,7 +11,7 @@ from __future__ import annotations
 import shutil
 import tempfile
 import uuid
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
@@ -37,7 +37,7 @@ from app.utils.pandas_helpers import (
     read_table_safe,
     save_table_safe,
 )
-from app.utils.project_locks import project_write_lock
+from app.utils.project_locks import project_read_lock, project_write_lock
 from app.utils.security import resolve_upload_path, sanitize_filename, validate_upload_file
 
 logger = get_logger(__name__)
@@ -208,10 +208,23 @@ def execute_project_merge(
         return _format_project_response(project, merged_df, page=page, page_size=page_size)
 
     ensure_no_active_exclusive_job(db, project.project_id)
-    # Commit execution under project write lock
-    with project_write_lock(project.project_id):
-        left_df = read_project_df(project)
-        right_df = read_project_df(target_project)
+
+    # Acquire source write lock and target read lock in UUID order to prevent lock-order deadlocks
+    # while ensuring neither dataset mutates or tears during the merge.
+    with ExitStack() as stack:
+        if target_project.project_id == project.project_id:
+            stack.enter_context(project_write_lock(project.project_id))
+            left_df = read_project_df(project)
+            right_df = left_df.copy()
+        else:
+            if project.project_id < target_project.project_id:
+                stack.enter_context(project_write_lock(project.project_id))
+                stack.enter_context(project_read_lock(target_project.project_id))
+            else:
+                stack.enter_context(project_read_lock(target_project.project_id))
+                stack.enter_context(project_write_lock(project.project_id))
+            left_df = read_project_df(project)
+            right_df = read_project_df(target_project)
         try:
             merged_df = merge_dataframes(
                 left_df,
@@ -251,12 +264,20 @@ def execute_project_merge(
             "max_rows_limit": request.max_rows_limit,
             "result_rows": len(merged_df),
         }
-        commit_undoable_change(
-            db,
-            project,
-            merged_df,
-            [(schemas.OperationType.mergeDataset, action_details)],
-        )
+        try:
+            commit_undoable_change(
+                db,
+                project,
+                merged_df,
+                [(schemas.OperationType.mergeDataset, action_details)],
+            )
+        except Exception:
+            with suppress(Exception):
+                db.delete(project_file)
+                db.commit()
+            with suppress(OSError):
+                snapshot_path.unlink(missing_ok=True)
+            raise
 
         return _format_project_response(project, merged_df, page=page, page_size=page_size)
 

@@ -77,6 +77,43 @@ class TestDetectOutliers:
         with pytest.raises(ValueError):
             qs.detect_outliers(pd.DataFrame({"v": [1, 2, 3, 4]}), method="magic")
 
+    @pytest.mark.parametrize("method", ["iqr", "zscore"])
+    def test_infinities_flagged_consistently(self, method):
+        df = pd.DataFrame({"v": [10.0, 11.0, 12.0, 13.0, 14.0, float("inf"), float("-inf")]})
+        issues = qs.detect_outliers(df, method=method)
+        assert len(issues) == 1
+        assert issues[0]["count"] == 2
+        assert issues[0]["sample_rows"] == [5, 6]
+
+    @pytest.mark.parametrize("method", ["iqr", "zscore"])
+    def test_constant_finite_values_with_infinity_flags_only_infinity(self, method):
+        df = pd.DataFrame({"v": [5.0, 5.0, 5.0, 5.0, float("inf")]})
+        issues = qs.detect_outliers(df, method=method)
+        assert len(issues) == 1
+        assert issues[0]["count"] == 1
+        assert issues[0]["sample_rows"] == [4]
+
+    @pytest.mark.parametrize("method", ["iqr", "zscore"])
+    def test_all_infinities_flagged_without_crashing(self, method):
+        df = pd.DataFrame({"v": [float("inf"), float("-inf"), float("inf"), float("-inf")]})
+        issues = qs.detect_outliers(df, method=method)
+        assert len(issues) == 1
+        assert issues[0]["count"] == 4
+
+    @pytest.mark.parametrize("method", ["iqr", "zscore"])
+    def test_nullable_extension_dtypes_do_not_crash(self, method):
+        df = pd.DataFrame(
+            {
+                "int_col": pd.Series([10, 11, 12, 13, 200, pd.NA], dtype="Int64"),
+                "float_col": pd.Series([1.0, 1.1, 1.2, 1.3, pd.NA, float("inf")], dtype="Float64"),
+            }
+        )
+        issues = qs.detect_outliers(df, method=method)
+        by_col = {issue["column"]: issue for issue in issues}
+        assert "float_col" in by_col
+        assert by_col["float_col"]["count"] == 1
+        assert by_col["float_col"]["sample_rows"] == [5]
+
 
 class TestDetectTypeMismatches:
     def test_mostly_numeric_column_flags_offenders(self):
@@ -468,3 +505,17 @@ class TestQualityEndpoint:
     def test_requires_auth(self, anon_client, project_id):
         response = anon_client.post(f"/projects/{project_id}/quality")
         assert response.status_code == 401
+
+
+def test_detect_outliers_zscore_flags_infinite_and_real_outliers():
+    df = pd.DataFrame({"v": [10.0, 11.0, 10.5, 10.2, 9.8, 10.1, 100.0, float("inf")]})
+    issues = qs.detect_outliers(df, method="zscore", sensitivity=2.0)
+    assert len(issues) == 1
+    assert issues[0]["count"] == 2
+
+
+def test_detect_type_mismatches_handles_string_dtype():
+    df = pd.DataFrame({"num_text": pd.Series(["1", "2", "3", "4", "bad"], dtype="string")})
+    issues = qs.detect_type_mismatches(df)
+    assert len(issues) == 1
+    assert issues[0]["issue_type"] == "type_mismatch"

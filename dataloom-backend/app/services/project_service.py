@@ -649,6 +649,11 @@ def revert_project(
 
     try:
         shutil.copy2(working_path, backup_path)
+    except Exception:
+        backup_path.unlink(missing_ok=True)
+        raise
+
+    try:
         save_table_safe(df, project.file_path)
 
         # Records the revert as the log row that makes the rewrite reproducible,
@@ -1054,7 +1059,11 @@ def reset_project(
 
     try:
         shutil.copy2(working_path, backup_path)
+    except Exception:
+        backup_path.unlink(missing_ok=True)
+        raise
 
+    try:
         # Restore the original dataset. This operation is atomic.
         restore_original(original_path, str(working_path))
 

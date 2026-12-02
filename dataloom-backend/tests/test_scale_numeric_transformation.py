@@ -475,3 +475,10 @@ class TestScaleNumericNanBounds:
         df = pd.DataFrame({"price": [10.0, 20.0, 30.0]})
         out = scale_numeric(df, "price", method="minmax", target_min=0.0, target_max=1.0)
         assert out["price"].tolist() == [0.0, 0.5, 1.0]
+
+    @pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), float("-inf")])
+    def test_schema_rejects_non_finite_bounds(self, bad_value):
+        with pytest.raises(ValidationError, match="must not be NaN or Inf"):
+            ScaleNumericParams(column="price", method=ScalingMethod.minmax, target_min=bad_value, target_max=1.0)
+        with pytest.raises(ValidationError, match="must not be NaN or Inf"):
+            ScaleNumericParams(column="price", method=ScalingMethod.minmax, target_min=0.0, target_max=bad_value)
