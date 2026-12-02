@@ -101,12 +101,16 @@ class TestOneHotEncoding:
             encode_categorical(sample_categorical_df, column="tier", method="one_hot", output_column="custom")
 
     def test_one_hot_single_category_drop_first(self):
-        """Single category column with drop_first=True drops column and produces 0 dummy columns."""
+        """Single category column with drop_first=True raises TransformationError instead of deleting the column."""
         df = pd.DataFrame({"tier": ["Gold", "Gold", "Gold"], "num": [1, 2, 3]})
-        result = encode_categorical(df, column="tier", method="one_hot", drop_first=True)
-        assert "tier" not in result.columns
-        assert "tier_Gold" not in result.columns
-        assert list(result.columns) == ["num"]
+        with pytest.raises(TransformationError, match="only 1 unique category"):
+            encode_categorical(df, column="tier", method="one_hot", drop_first=True)
+
+    def test_one_hot_single_column_single_category_drop_first_rejected(self):
+        """Single-column DataFrame with 1 category and drop_first=True is rejected rather than producing 0 columns."""
+        df = pd.DataFrame({"cat": ["A", "A", "A"]})
+        with pytest.raises(TransformationError, match="only 1 unique category"):
+            encode_categorical(df, column="cat", method="one_hot", drop_first=True)
 
 
 class TestLabelAndFrequencyEncoding:
