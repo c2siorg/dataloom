@@ -479,9 +479,7 @@ def encode_categorical(
             )
 
         if drop_first and num_categories < 2:
-            raise TransformationError(
-                f"Cannot use drop_first=True on column '{column}' with only 1 unique category."
-            )
+            raise TransformationError(f"Cannot use drop_first=True on column '{column}' with only 1 unique category.")
 
         prefix_str = prefix.strip() if prefix and prefix.strip() else column
         str_distinct = [str(cat) for cat in distinct_categories]
