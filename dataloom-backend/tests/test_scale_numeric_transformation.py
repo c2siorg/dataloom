@@ -461,3 +461,16 @@ class TestScaleNumericNanBounds:
         df = pd.DataFrame({"price": [10.0, 20.0, 30.0]})
         out = scale_numeric(df, "price", method="minmax", target_min=0.0, target_max=1.0)
         assert out["price"].tolist() == [0.0, 0.5, 1.0]
+
+    def test_datetime_column_rejected(self):
+        """Datetime columns must not be coerced to nanosecond ints or INT64_MIN."""
+        df = pd.DataFrame({"ts": pd.to_datetime(["2024-01-01", None, "2024-01-03"])})
+        with pytest.raises(TransformationError, match="datetime or timedelta"):
+            scale_numeric(df, "ts", method="minmax")
+
+    @pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), float("-inf")])
+    def test_schema_rejects_non_finite_bounds(self, bad_value):
+        with pytest.raises(ValidationError, match="must not be NaN or Inf"):
+            ScaleNumericParams(column="price", method=ScalingMethod.minmax, target_min=bad_value, target_max=1.0)
+        with pytest.raises(ValidationError, match="must not be NaN or Inf"):
+            ScaleNumericParams(column="price", method=ScalingMethod.minmax, target_min=0.0, target_max=bad_value)

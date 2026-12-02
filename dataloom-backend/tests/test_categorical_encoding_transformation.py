@@ -371,3 +371,21 @@ class TestPipelineAndHttpLifecycle:
         res_oh = encode_categorical(df, column="mixed", method="one_hot")
         assert "mixed_1" in res_oh.columns
         assert "mixed_a" in res_oh.columns
+
+    def test_one_hot_numeric_column_populates_indicators(self):
+        """One-hot encoding on an integer/float column matches real values instead of outputting all zeros."""
+        df = pd.DataFrame({"tier": [1, 2, 1, 3], "val": [10, 20, 30, 40]})
+        result = encode_categorical(df, column="tier", method="one_hot")
+
+        assert list(result.columns) == ["tier_1", "tier_2", "tier_3", "val"]
+        assert result["tier_1"].tolist() == [1, 0, 1, 0]
+        assert result["tier_2"].tolist() == [0, 1, 0, 0]
+        assert result["tier_3"].tolist() == [0, 0, 0, 1]
+
+    def test_one_hot_boolean_column_populates_indicators(self):
+        """One-hot encoding on a boolean column preserves True/False indicator activations."""
+        df = pd.DataFrame({"flag": [True, False, True]})
+        result = encode_categorical(df, column="flag", method="one_hot")
+
+        assert result["flag_False"].tolist() == [0, 1, 0]
+        assert result["flag_True"].tolist() == [1, 0, 1]

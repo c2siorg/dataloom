@@ -468,3 +468,17 @@ class TestQualityEndpoint:
     def test_requires_auth(self, anon_client, project_id):
         response = anon_client.post(f"/projects/{project_id}/quality")
         assert response.status_code == 401
+
+
+def test_detect_outliers_zscore_flags_infinite_and_real_outliers():
+    df = pd.DataFrame({"v": [10.0, 11.0, 10.5, 10.2, 9.8, 10.1, 100.0, float("inf")]})
+    issues = qs.detect_outliers(df, method="zscore", sensitivity=2.0)
+    assert len(issues) == 1
+    assert issues[0]["count"] == 2
+
+
+def test_detect_type_mismatches_handles_string_dtype():
+    df = pd.DataFrame({"num_text": pd.Series(["1", "2", "3", "4", "bad"], dtype="string")})
+    issues = qs.detect_type_mismatches(df)
+    assert len(issues) == 1
+    assert issues[0]["issue_type"] == "type_mismatch"

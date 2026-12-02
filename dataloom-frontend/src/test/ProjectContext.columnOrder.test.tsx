@@ -134,4 +134,30 @@ describe("ProjectContext — column order state", () => {
 
     localStorage.removeItem("columnOrders");
   });
+
+  it("resets preview mode and pagination when switching to another project", () => {
+    const { result } = renderHook(() => useProjectContext(), {
+      wrapper: ProjectProvider,
+    });
+
+    act(() => {
+      result.current.setProjectInfo("project-1", "Project 1");
+      result.current.updateData(["A", "B"], [[1, 2]], { dtypes: { A: "int", B: "int" } });
+      result.current.setPaginationData({ page: 4, total_pages: 5, total_rows: 250 });
+      result.current.enterPreviewMode(["A"], [[1]], { A: "int" }, null, { page: 1 });
+    });
+
+    expect(result.current.isPreviewMode).toBe(true);
+
+    act(() => {
+      result.current.setProjectInfo("project-2", "Project 2");
+    });
+
+    expect(result.current.isPreviewMode).toBe(false);
+    expect(result.current.pendingTransform).toBeNull();
+    expect(result.current.columns).toEqual([]);
+    expect(result.current.rows).toEqual([]);
+    expect(result.current.dtypes).toEqual({});
+    expect(result.current.page).toBe(1);
+  });
 });

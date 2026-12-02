@@ -282,3 +282,87 @@ class TestRevertEndpointRegressions:
 
         current_disk_df = read_table_safe(project.file_path)
         assert current_disk_df.columns.tolist() == ["col_working"]
+
+    def test_revert_and_compare_include_logs_from_deleted_earlier_checkpoint(self, client, db, test_user, tmp_path):
+        """Deleting an earlier checkpoint must not drop its transforms from later checkpoint replay/compare."""
+        original_path = tmp_path / "deleted_ckpt.csv"
+        copy_path = tmp_path / "deleted_ckpt_copy.csv"
+        pd.DataFrame({"name": ["Alice"], "age": [30]}).to_csv(original_path, index=False)
+        shutil.copy2(original_path, copy_path)
+
+        project = create_project(
+            db, "Deleted Checkpoint Replay", str(copy_path), "Regression test", owner_id=test_user.id
+        )
+
+        # Checkpoint 1: rename age -> years
+        log_transformation(
+            db,
+            project.project_id,
+            "renameCol",
+            {"rename_col_params": {"col_index": 1, "new_name": "years"}},
+        )
+        c1 = create_checkpoint(db, project.project_id, "first")
+
+        # Checkpoint 2: add country column
+        log_transformation(
+            db,
+            project.project_id,
+            "addCol",
+            {"add_col_params": {"index": 2, "name": "country"}},
+        )
+        c2 = create_checkpoint(db, project.project_id, "second")
+
+        # Delete C1 (unlinks its log)
+        del_res = client.delete(f"/logs/checkpoints/{project.project_id}/{c1.id}")
+        assert del_res.status_code == 200
+
+        # Overwrite working copy so revert actually replays from original
+        save_table_safe(pd.DataFrame({"mutated": [1]}), project.file_path)
+
+        rev_res = client.post(f"/projects/{project.project_id}/revert", params={"checkpoint_id": str(c2.id)})
+        assert rev_res.status_code == 200
+        assert rev_res.json()["columns"] == ["name", "years", "country"]
+
+    def test_revert_same_second_checkpoints_replays_only_target(self, client, db, test_user, tmp_path):
+        """Checkpoints sharing the same created_at timestamp must still stop replay at the target checkpoint."""
+        original_path = tmp_path / "same_sec.csv"
+        copy_path = tmp_path / "same_sec_copy.csv"
+        pd.DataFrame({"name": ["Alice"], "age": [30]}).to_csv(original_path, index=False)
+        shutil.copy2(original_path, copy_path)
+
+        project = create_project(
+            db, "Same Second Checkpoints", str(copy_path), "Regression test", owner_id=test_user.id
+        )
+        shared_ts = datetime(2025, 6, 1, 12, 0, 0)
+
+        log_transformation(db, project.project_id, "addCol", {"add_col_params": {"index": 2, "name": "first_col"}})
+        c1 = create_checkpoint(db, project.project_id, "c1")
+        c1.created_at = shared_ts
+
+        log_transformation(db, project.project_id, "addCol", {"add_col_params": {"index": 3, "name": "second_col"}})
+        c2 = create_checkpoint(db, project.project_id, "c2")
+        c2.created_at = shared_ts
+        db.commit()
+
+        rev_res = client.post(f"/projects/{project.project_id}/revert", params={"checkpoint_id": str(c1.id)})
+        assert rev_res.status_code == 200
+        assert rev_res.json()["columns"] == ["name", "age", "first_col"]
+
+    def test_revert_preserves_working_file_if_backup_copy_fails(self, client, db, test_user, tmp_path):
+        """A failed shutil.copy2 during backup creation must never overwrite the working file with 0 bytes."""
+        original_path = tmp_path / "backup_fail.csv"
+        copy_path = tmp_path / "backup_fail_copy.csv"
+        pd.DataFrame({"col_orig": [1, 2]}).to_csv(original_path, index=False)
+        pd.DataFrame({"col_working": [10, 20]}).to_csv(copy_path, index=False)
+
+        project = create_project(db, "Backup Failure Test", str(copy_path), "Test", owner_id=test_user.id)
+        checkpoint = create_checkpoint(db, project.project_id, "ckpt")
+
+        with (
+            patch("app.services.project_service.shutil.copy2", side_effect=OSError("disk full")),
+            pytest.raises(OSError),
+        ):
+            client.post(f"/projects/{project.project_id}/revert", params={"checkpoint_id": str(checkpoint.id)})
+
+        current_disk_df = read_table_safe(project.file_path)
+        assert current_disk_df.columns.tolist() == ["col_working"]

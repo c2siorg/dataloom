@@ -8,6 +8,7 @@ endpoint layer. This mirrors DataLoom's ``transformation_service`` and
 
 from __future__ import annotations
 
+import math
 from enum import StrEnum
 from typing import Any
 
@@ -300,12 +301,18 @@ def analyze_merge(
         )
 
     # Format sample keys for JSON serialization
+    def _format_scalar(val):
+        if pd.isna(val):
+            return None
+        val = val.item() if isinstance(val, np.generic) else val
+        if isinstance(val, float) and not math.isfinite(val):
+            return str(val)
+        return val
+
     def _format_sample(k):
         if isinstance(k, tuple):
-            return [None if pd.isna(x) else (x.item() if isinstance(x, np.generic) else x) for x in k]
-        if pd.isna(k):
-            return None
-        return k.item() if isinstance(k, np.generic) else k
+            return [_format_scalar(x) for x in k]
+        return _format_scalar(k)
 
     warning = None
     if relationship == RelationshipType.MANY_TO_MANY:
@@ -411,40 +418,53 @@ def merge_dataframes(
     else:
         left_m = left_df.copy()
         right_m = right_df.copy()
-        left_m["__loom_shadow_L"] = _build_shadow_keys(left_df, left_keys)
-        right_m["__loom_shadow_R"] = _build_shadow_keys(right_df, right_keys)
+        existing_cols = set(left_m.columns) | set(right_m.columns)
+
+        def _unique_temp_col(base: str) -> str:
+            candidate = base
+            counter = 0
+            while candidate in existing_cols:
+                counter += 1
+                candidate = f"{base}_{counter}"
+            existing_cols.add(candidate)
+            return candidate
+
+        shadow_l = _unique_temp_col("__loom_shadow_L")
+        shadow_r = _unique_temp_col("__loom_shadow_R")
+        left_m[shadow_l] = _build_shadow_keys(left_df, left_keys)
+        right_m[shadow_r] = _build_shadow_keys(right_df, right_keys)
+
+        # Rename identical join keys on the right frame before merging so pandas
+        # does not suffix them and collide with pre-existing `<key>_left` columns.
+        reconciled_keys: list[tuple[str, str]] = []
+        if left_keys == right_keys:
+            rename_map: dict[str, str] = {}
+            for k in left_keys:
+                rk_tmp = _unique_temp_col(f"__loom_rk_{k}")
+                rename_map[k] = rk_tmp
+                reconciled_keys.append((k, rk_tmp))
+            right_m = right_m.rename(columns=rename_map)
 
         try:
             result = pd.merge(
                 left_m,
                 right_m,
                 how=how_str,
-                left_on="__loom_shadow_L",
-                right_on="__loom_shadow_R",
+                left_on=shadow_l,
+                right_on=shadow_r,
                 suffixes=suffixes,
             )
         except (ValueError, TypeError, MemoryError) as exc:
             raise MergeError(f"Failed to execute {how_str} merge: {exc}") from exc
 
-        result.drop(columns=["__loom_shadow_L", "__loom_shadow_R"], inplace=True)
+        result.drop(columns=[shadow_l, shadow_r], inplace=True)
 
-        if left_keys == right_keys:
-            # Recombine the duplicated key columns back into one. A pandas
-            # failure here (e.g. overlapping suffix handling on an unusual
-            # schema) must surface as a client error, not escape as a 500.
+        if reconciled_keys:
             try:
-                for k in left_keys:
-                    c_l = f"{k}{suffixes[0]}"
-                    c_r = f"{k}{suffixes[1]}"
-                    if c_l in result.columns and c_r in result.columns:
-                        result[k] = result[c_l].combine_first(result[c_r])
-                        result.drop(columns=[c_l, c_r], inplace=True)
-                        if k in left_df.columns:
-                            cols = list(result.columns)
-                            cols.remove(k)
-                            orig_idx = min(list(left_df.columns).index(k), len(cols))
-                            cols.insert(orig_idx, k)
-                            result = result[cols]
+                for k, rk_tmp in reconciled_keys:
+                    if k in result.columns and rk_tmp in result.columns:
+                        result[k] = result[k].combine_first(result[rk_tmp])
+                        result.drop(columns=[rk_tmp], inplace=True)
             except (ValueError, TypeError, MemoryError) as exc:
                 raise MergeError(f"Failed to reconcile merge key columns: {exc}") from exc
 

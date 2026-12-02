@@ -498,3 +498,22 @@ class TestMergeSuffixValidation:
         result = merge_dataframes(left, right, left_on=["k"], right_on=["k"], how="inner", suffixes=("_l", "_r"))
         assert not result.columns.duplicated().any()
         assert "v_l" in result.columns and "v_r" in result.columns
+
+    def test_merge_with_existing_left_suffix_column_succeeds(self):
+        """Pre-existing `<key>_left` column in left_df must not crash pandas merge on `<key>`."""
+        left = pd.DataFrame({"id": [1, 2], "id_left": [10, 20], "v1": ["a", "b"]})
+        right = pd.DataFrame({"id": [2, 3], "v2": ["x", "y"]})
+        result = merge_dataframes(left, right, left_on=["id"], right_on=["id"], how="outer")
+        assert list(result.columns) == ["id", "id_left", "v1", "v2"]
+        assert result["id"].tolist() == [1, 2, 3]
+
+    def test_analyze_merge_handles_infinite_unmatched_keys(self):
+        """Non-finite float unmatched keys serialize as strings instead of crashing JSON."""
+        import json
+
+        left = pd.DataFrame({"k": [1.0, float("inf")]})
+        right = pd.DataFrame({"k": [1.0, float("-inf")]})
+        report = analyze_merge(left, right, left_on="k", right_on="k", how="inner")
+        json.dumps(report, allow_nan=False)
+        assert report["sample_unmatched_left_keys"] == ["inf"]
+        assert report["sample_unmatched_right_keys"] == ["-inf"]

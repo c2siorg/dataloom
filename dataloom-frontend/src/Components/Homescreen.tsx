@@ -462,6 +462,8 @@ const HomeScreen = () => {
       } else {
         showToast("Error: Project ID is undefined.", "error");
       }
+      handleCloseModal();
+      fetchRecentProjects();
     } catch (error) {
       if (controller.signal.aborted) {
         // Keep the modal open so the user can pick another file or retry.
@@ -471,17 +473,13 @@ const HomeScreen = () => {
       console.error("Error uploading file:", error);
       const message =
         uploadLimitError(error, fileUpload, maxUploadSizeBytes) ||
-        (error as { response?: { data?: { detail?: string } } })?.response?.data?.detail ||
-        "Error uploading file. Please try again.";
+        getErrorMessage(error, "Error uploading file. Please try again.");
       showToast(message, "error");
     } finally {
       uploadAbortRef.current = null;
       setUploadProgress(null);
       setIsSubmitting(false);
     }
-
-    handleCloseModal();
-    fetchRecentProjects();
   };
 
   const handleFileUpload = (fileOrEvent: File | ChangeEvent<HTMLInputElement>) => {
