@@ -128,15 +128,18 @@ def _is_non_numeric_for_statistics(series: pd.Series) -> bool:
     """True when a column must not feed the mean/median fill strategies.
 
     The mean/median branches reject a column only when ``pd.to_numeric``
-    coerces all of its values to NaN, but that guard lets datetimes and
-    booleans through: ``to_numeric`` converts datetimes to nanosecond
-    integers and booleans to 0/1 instead of NaN, so a datetime column
-    would be filled with a raw nanosecond count and a boolean column
-    with 0.5. Object columns of plain Python bools (e.g. a CSV boolean
-    column with a missing value, which pandas reads as object dtype)
-    need the same rejection.
+    coerces all of its values to NaN, but that guard lets datetimes,
+    timedeltas, and booleans through: ``to_numeric`` converts dates and
+    durations to nanosecond integers and booleans to 0/1 instead of NaN.
+    Object columns of plain Python bools (e.g. a CSV boolean column with
+    a missing value, which pandas reads as object dtype) need the same
+    rejection.
     """
-    if pd.api.types.is_datetime64_any_dtype(series) or pd.api.types.is_bool_dtype(series):
+    if (
+        pd.api.types.is_datetime64_any_dtype(series)
+        or pd.api.types.is_timedelta64_dtype(series)
+        or pd.api.types.is_bool_dtype(series)
+    ):
         return True
     non_null = series.dropna()
     return len(non_null) > 0 and all(isinstance(v, bool) for v in non_null)
