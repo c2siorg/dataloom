@@ -478,6 +478,11 @@ def encode_categorical(
                 "Please increase max_categories if intentional or filter the dataset first."
             )
 
+        if drop_first and num_categories < 2:
+            raise TransformationError(
+                f"Cannot use drop_first=True on column '{column}' with only 1 unique category."
+            )
+
         prefix_str = prefix.strip() if prefix and prefix.strip() else column
         str_distinct = [str(cat) for cat in distinct_categories]
         categories_to_encode = str_distinct[1:] if drop_first else str_distinct
