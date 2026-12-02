@@ -63,14 +63,16 @@ class TestUploadEachFormat:
         assert body["columns"] == ["name", "age", "city"]
         assert body["total_rows"] == 3
         assert body["rows"][0][0] == "Alice"
+        assert Path(body["file_path"]).suffix == ".parquet"
+        working_copy = pd.read_parquet(body["file_path"])
+        assert working_copy["name"].tolist() == ["Alice", "Bob", "Charlie"]
 
 
 # --- Full lifecycle through the API for a non-CSV format ------------------
 
 
 class TestXlsxLifecycle:
-    """Upload -> transform -> revert on .xlsx exercises the native-extension
-    working-copy logic (the riskiest part of the refactor) end to end."""
+    """Upload -> transform -> revert on .xlsx exercises Parquet working copies."""
 
     def test_transform_then_revert(self, client):
         project_id = _upload(client, _encode(SAMPLE, ".xlsx"), "data.xlsx").json()["project_id"]
@@ -88,6 +90,57 @@ class TestXlsxLifecycle:
         reverted = client.post(f"/projects/{project_id}/revert")
         assert reverted.status_code == 200, reverted.text
         assert reverted.json()["total_rows"] == 3
+
+
+class TestXlsLifecycle:
+    def test_xls_upload_is_writable_and_defaults_to_xlsx_export(self, client):
+        uploaded = _upload(client, _encode(SAMPLE, ".xls"), "data.xls")
+        assert uploaded.status_code == 200, uploaded.text
+        project_id = uploaded.json()["project_id"]
+
+        transformed = client.post(
+            f"/projects/{project_id}/transform",
+            json={
+                "operation_type": "filter",
+                "parameters": {"column": "name", "condition": "=", "value": "Alice"},
+            },
+        )
+        assert transformed.status_code == 200, transformed.text
+        assert transformed.json()["row_count"] == 1
+
+        exported = client.get(f"/projects/{project_id}/export")
+        assert exported.status_code == 200, exported.text
+        assert "spreadsheetml" in exported.headers["content-type"]
+        assert exported.headers["content-disposition"].endswith('.xlsx"')
+
+
+def test_datetime_like_text_does_not_change_after_cell_edit(client):
+    content = b"when\n2024-01-01\nTBD\n2024-01-03\nTBD\n2024-01-05\n"
+    uploaded = _upload(client, content, "dates.csv")
+    assert uploaded.status_code == 200, uploaded.text
+    body = uploaded.json()
+    project_id = body["project_id"]
+    assert body["dtypes"]["when"] == "str"
+
+    edited = client.post(
+        f"/projects/{project_id}/transform",
+        json={
+            "operation_type": "changeCellValue",
+            "change_cell_value": {"row_index": 1, "col_index": 1, "fill_value": "2024-01-02"},
+        },
+    )
+    assert edited.status_code == 200, edited.text
+
+    reloaded = client.get(f"/projects/get/{project_id}")
+    assert reloaded.status_code == 200, reloaded.text
+    assert reloaded.json()["dtypes"]["when"] == "str"
+    assert [row[0] for row in reloaded.json()["rows"]] == [
+        "2024-01-01",
+        "2024-01-02",
+        "2024-01-03",
+        "TBD",
+        "2024-01-05",
+    ]
 
 
 # --- Export returns the native format -------------------------------------
