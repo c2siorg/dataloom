@@ -941,6 +941,12 @@ class TestFillEmpty:
         with pytest.raises(TransformationError, match="Cannot compute median on non-numeric column"):
             fill_empty(df, column_index=0, strategy="median")
 
+    @pytest.mark.parametrize("strategy", ["mean", "median"])
+    def test_fill_stat_timedelta_column_raises(self, strategy):
+        df = pd.DataFrame({"duration": pd.to_timedelta(["1 day", None, "3 days"])})
+        with pytest.raises(TransformationError, match=f"Cannot compute {strategy} on non-numeric column"):
+            fill_empty(df, column_index=0, strategy=strategy)
+
     def test_fill_mean_boolean_column_raises(self):
         # Booleans convert to 0/1 under to_numeric, so a boolean column
         # would otherwise be filled with 0.5 — not a boolean at all.
@@ -952,6 +958,15 @@ class TestFillEmpty:
             fill_empty(df, column_index=0, strategy="mean")
         with pytest.raises(TransformationError, match="Cannot compute median on non-numeric column"):
             fill_empty(df, column_index=0, strategy="median")
+
+    def test_fill_mode_and_custom_timedelta_column_still_work(self):
+        df = pd.DataFrame({"duration": pd.to_timedelta(["1 day", None, "1 day"])})
+
+        mode_result = fill_empty(df, column_index=0, strategy="mode")
+        assert mode_result["duration"].tolist() == list(pd.to_timedelta(["1 day", "1 day", "1 day"]))
+
+        custom_result = fill_empty(df, fill_value=pd.Timedelta(days=5), column_index=0, strategy="custom")
+        assert custom_result["duration"].tolist() == list(pd.to_timedelta(["1 day", "5 days", "1 day"]))
 
     def test_fill_mode_datetime_column_still_works(self):
         # Only the numeric statistics are rejected: mode on a datetime

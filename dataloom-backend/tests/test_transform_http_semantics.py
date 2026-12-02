@@ -790,6 +790,32 @@ def test_transform_fill_mean_on_datetime_column_returns_400(client, tmp_path):
     assert "non-numeric" in response.json()["detail"]
 
 
+@pytest.mark.parametrize("strategy", ["mean", "median"])
+def test_transform_fill_empty_stat_on_parquet_timedelta_returns_400(client, tmp_path, strategy):
+    import pandas as pd
+
+    parquet_path = tmp_path / "timedeltas.parquet"
+    pd.DataFrame({"duration": pd.to_timedelta(["1 day", None, "3 days"])}).to_parquet(parquet_path, index=False)
+    with open(parquet_path, "rb") as f:
+        upload = client.post(
+            "/projects/upload",
+            files={"file": ("timedeltas.parquet", f, "application/octet-stream")},
+            data={"projectName": f"Timedeltas {strategy}", "projectDescription": "fixture"},
+        )
+    assert upload.status_code == 200, upload.text
+    pid = upload.json()["project_id"]
+
+    response = client.post(
+        f"/projects/{pid}/transform",
+        json={
+            "operation_type": "fillEmpty",
+            "fill_empty_params": {"index": 0, "strategy": strategy},
+        },
+    )
+    assert response.status_code == 400, response.text
+    assert f"Cannot compute {strategy} on non-numeric column" in response.json()["detail"]
+
+
 def test_transform_fill_custom_text_on_numeric_column_returns_400(client, tmp_path):
     """fillEmpty custom with a text value on a numeric column must not
     silently rewrite the column as object dtype: a CSV score column with one
