@@ -24,6 +24,7 @@ import re
 import time
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import regex
 
@@ -185,10 +186,15 @@ def detect_outliers(
                 continue
             mask = (series < q1 - sensitivity * iqr) | (series > q3 + sensitivity * iqr)
         else:
-            mean, std = non_null.mean(), non_null.std()
-            if not std or pd.isna(std):
-                continue
-            mask = ((series - mean) / std).abs() > sensitivity
+            finite = non_null[np.isfinite(non_null)]
+            if finite.empty:
+                mask = ~np.isfinite(series) & series.notna()
+            else:
+                mean, std = finite.mean(), finite.std()
+                if not std or pd.isna(std):
+                    mask = ~np.isfinite(series) & series.notna()
+                else:
+                    mask = (~np.isfinite(series) & series.notna()) | (((series - mean) / std).abs() > sensitivity)
         mask = mask.fillna(False)
         count = int(mask.sum())
         if count == 0:
@@ -217,7 +223,7 @@ def detect_type_mismatches(df: pd.DataFrame) -> list[dict[str, Any]]:
     (dateutil happily parses "30" as a date, which would be a false positive).
     """
     issues = []
-    for column in df.select_dtypes(include=["object"]).columns:
+    for column in df.select_dtypes(include=["object", "string"]).columns:
         series = _coerce_sentinels(df[column])
         non_null = series.dropna()
         total = len(non_null)
@@ -365,7 +371,7 @@ def detect_inconsistent_formats(df: pd.DataFrame) -> list[dict[str, Any]]:
     (MEDIUM). Each is cheap to fix but silently splits groups, bars, and joins.
     """
     issues = []
-    for column in df.select_dtypes(include=["object"]).columns:
+    for column in df.select_dtypes(include=["object", "string"]).columns:
         series = _coerce_sentinels(df[column])
         strings = series.dropna().map(str)
         if strings.empty:

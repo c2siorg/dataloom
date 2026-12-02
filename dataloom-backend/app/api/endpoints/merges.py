@@ -206,10 +206,15 @@ def execute_project_merge(
 
         return _format_project_response(project, merged_df, page=page, page_size=page_size)
 
+    # Read target_project outside project_write_lock(project) to avoid lock-order inversion.
+    if target_project.project_id != project.project_id:
+        right_df = load_project_df(target_project)
+
     # Commit execution under project write lock
     with project_write_lock(project.project_id):
         left_df = read_project_df(project)
-        right_df = read_project_df(target_project)
+        if target_project.project_id == project.project_id:
+            right_df = left_df.copy()
         try:
             merged_df = merge_dataframes(
                 left_df,
@@ -249,12 +254,20 @@ def execute_project_merge(
             "max_rows_limit": request.max_rows_limit,
             "result_rows": len(merged_df),
         }
-        commit_undoable_change(
-            db,
-            project,
-            merged_df,
-            [(schemas.OperationType.mergeDataset, action_details)],
-        )
+        try:
+            commit_undoable_change(
+                db,
+                project,
+                merged_df,
+                [(schemas.OperationType.mergeDataset, action_details)],
+            )
+        except Exception:
+            with suppress(Exception):
+                db.delete(project_file)
+                db.commit()
+            with suppress(OSError):
+                snapshot_path.unlink(missing_ok=True)
+            raise
 
         return _format_project_response(project, merged_df, page=page, page_size=page_size)
 

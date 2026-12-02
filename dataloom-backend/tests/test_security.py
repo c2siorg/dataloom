@@ -288,6 +288,42 @@ class TestPrepareFormulaExpressionPowerBounds:
         with pytest.raises(HTTPException):
             prepare_query_expression('city == "a" * 60000 + "b" * 60000', ["city"])
 
+    @pytest.mark.parametrize(
+        "expr",
+        [
+            'city == "a" * (True * 1000000000)',
+            'city == "a" * (1000000000 | 0)',
+            'city == "a" * (1000000000 and 1000000000)',
+            'city == "a" * (~-100000001)',
+        ],
+    )
+    def test_string_repetition_bypass_variants_blocked(self, expr):
+        with pytest.raises(HTTPException):
+            prepare_query_expression(expr, ["city"])
+
+    def test_backtick_in_column_name_blocked(self):
+        evil_col = "a` or @pd.read_csv('/etc/passwd') or `b"
+        with pytest.raises(HTTPException) as exc_info:
+            prepare_query_expression(f"{evil_col} > 0", [evil_col])
+        assert exc_info.value.status_code == 400
+
+        with pytest.raises(HTTPException) as exc_info:
+            prepare_formula_expression(f"{evil_col} + 1", [evil_col])
+        assert exc_info.value.status_code == 400
+
+    def test_keyword_column_does_not_corrupt_longer_identifier(self):
+        assert prepare_query_expression("origin > 1", ["origin", "in"]) == "origin > 1"
+        assert prepare_formula_expression("origin * 2", ["origin", "in"]) == "origin * 2"
+
+    def test_formula_placeholder_not_replaced_inside_string_literal(self):
+        from app.utils.security import _swap_placeholders_outside_literals
+
+        result = _swap_placeholders_outside_literals(
+            '_dataloom_col_0 + "_dataloom_col_0"',
+            {"_dataloom_col_0": "`unit cost`"},
+        )
+        assert result == '`unit cost` + "_dataloom_col_0"'
+
 
 class TestResolveUploadPath:
     """Verify that resolve_upload_path confines targets inside upload_dir."""

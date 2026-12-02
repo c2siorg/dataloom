@@ -213,6 +213,8 @@ def scale_numeric(
         raise TransformationError(
             f"Column '{column}' is boolean. Feature scaling requires continuous or discrete numeric data."
         )
+    if pd.api.types.is_datetime64_any_dtype(series.dtype) or pd.api.types.is_timedelta64_dtype(series.dtype):
+        raise TransformationError(f"Column '{column}' is datetime or timedelta. Feature scaling requires numeric data.")
     if not pd.api.types.is_numeric_dtype(series):
         non_null_raw = series.dropna()
         if not non_null_raw.empty:
@@ -432,12 +434,8 @@ def encode_categorical(
         TransformationError: If the column is missing, category count exceeds max_categories in one_hot,
             output column name collides with existing columns, or method is invalid.
     """
+    column = _resolve_column(df, column)
     column_stripped = column.strip()
-    stripped_to_original = {col.strip(): col for col in df.columns}
-    if column_stripped not in stripped_to_original:
-        available = list(df.columns)
-        raise TransformationError(f"Column '{column}' not found. Available columns: {available}")
-    column = stripped_to_original[column_stripped]
 
     valid_methods = {"one_hot", "label", "frequency"}
     method_str = str(method).lower().strip()
@@ -479,10 +477,10 @@ def encode_categorical(
             )
 
         prefix_str = prefix.strip() if prefix and prefix.strip() else column
-        str_distinct = [str(cat) for cat in distinct_categories]
-        categories_to_encode = str_distinct[1:] if drop_first else str_distinct
+        categories_to_encode = distinct_categories[1:] if drop_first else distinct_categories
 
         dummy_col_names = [f"{prefix_str}_{cat}" for cat in categories_to_encode]
+        stripped_to_original = {col.strip(): col for col in df.columns}
         collisions = [
             col
             for col in dummy_col_names
@@ -511,7 +509,7 @@ def encode_categorical(
         out_col_clean = output_column.strip()
         if not out_col_clean:
             raise TransformationError("output_column must not be empty or whitespace only.")
-        if out_col_clean in stripped_to_original and out_col_clean != column_stripped:
+        if _has_stripped_column(df, out_col_clean) and out_col_clean != column_stripped:
             raise TransformationError(
                 f"Output column '{out_col_clean}' already exists in DataFrame. Please specify a distinct output_column."
             )

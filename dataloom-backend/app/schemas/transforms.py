@@ -186,6 +186,10 @@ class ScaleNumericParams(BaseModel):
 
     @model_validator(mode="after")
     def validate_target_range(self):
+        if math.isnan(self.target_min) or math.isinf(self.target_min):
+            raise ValueError("target_min must not be NaN or Inf.")
+        if math.isnan(self.target_max) or math.isinf(self.target_max):
+            raise ValueError("target_max must not be NaN or Inf.")
         if self.method == ScalingMethod.minmax and self.target_min >= self.target_max:
             raise ValueError("target_min must be strictly less than target_max for minmax scaling")
         return self
