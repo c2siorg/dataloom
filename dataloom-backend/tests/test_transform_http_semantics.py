@@ -253,6 +253,42 @@ def test_transform_cast_numeric_to_datetime_returns_400(client, project_id):
     assert response.status_code == 400, response.text
 
 
+def test_transform_cast_timedelta_to_numeric_returns_400_and_project_still_loads(client, tmp_path):
+    """Casting a timedelta column to integer/float must not silently
+    rewrite it as nanosecond counts: one day becomes 86400000000000 and
+    the null becomes the int64 minimum, the same reinterpretation the
+    datetime branch of the cast family already refuses (#665)."""
+    import io
+
+    import pandas as pd
+
+    buf = io.BytesIO()
+    pd.DataFrame({"dur": pd.to_timedelta(["2 days", None, "3 days"]), "v": [1, 2, 3]}).to_parquet(buf, index=False)
+    buf.seek(0)
+    upload = client.post(
+        "/projects/upload",
+        files={"file": ("spans.parquet", buf, "application/octet-stream")},
+        data={"projectName": "Spans", "projectDescription": "fixture"},
+    )
+    assert upload.status_code == 200, upload.text
+    pid = upload.json()["project_id"]
+    for target_type in ("integer", "float"):
+        response = client.post(
+            f"/projects/{pid}/transform",
+            json={
+                "operation_type": "castDataType",
+                "cast_data_type_params": {"column": "dur", "target_type": target_type},
+            },
+        )
+        assert response.status_code == 400, response.text
+        assert "nanosecond" in response.json()["detail"]
+    # The refused casts left the project untouched: durations intact.
+    after = client.get(f"/projects/get/{pid}")
+    assert after.status_code == 200, after.text
+    rows = after.json()["rows"]
+    assert [row[0] for row in rows] == ["P2D", None, "P3D"]
+
+
 def test_transform_unrecognised_operation_type_returns_422(client, project_id):
     response = client.post(
         f"/projects/{project_id}/transform",

@@ -1564,6 +1564,21 @@ class TestCastDataType:
         with pytest.raises(TransformationError, match="nanosecond"):
             cast_data_type(df, "date", "float")
 
+    def test_cast_timedelta_to_integer_rejected(self):
+        df = pd.DataFrame({"dur": pd.to_timedelta(["1 days", "2 days", None])})
+        with pytest.raises(TransformationError, match="nanosecond"):
+            cast_data_type(df, "dur", "integer")
+
+    def test_cast_timedelta_to_float_rejected(self):
+        df = pd.DataFrame({"dur": pd.to_timedelta(["1 days", "2 days", None])})
+        with pytest.raises(TransformationError, match="nanosecond"):
+            cast_data_type(df, "dur", "float")
+
+    def test_cast_timedelta_to_string_still_allowed(self):
+        df = pd.DataFrame({"dur": pd.to_timedelta(["1 days", "2 days", None])})
+        result = cast_data_type(df, "dur", "string")
+        assert result["dur"].tolist()[:2] == ["1 days", "2 days"]
+
     def test_cast_bool_to_integer_still_allowed(self):
         df = pd.DataFrame({"flag": [True, False]})
         result = cast_data_type(df, "flag", "integer")

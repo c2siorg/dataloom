@@ -300,6 +300,15 @@ def cast_data_type(df: pd.DataFrame, column: str, target_type: str) -> pd.DataFr
                 f"Cannot cast datetime column '{column}' to {target_type}: "
                 "dates would become nanosecond counts since 1970-01-01"
             )
+        if target_type in ("integer", "float") and pd.api.types.is_timedelta64_dtype(df[column]):
+            # Same trap as the datetime branch above: pd.to_numeric
+            # converts timedeltas to nanosecond integers instead of NaN
+            # (one day becomes 86400000000000), and a null becomes the
+            # int64 minimum, so the cast would silently rewrite the
+            # durations as meaningless counts. Refuse instead.
+            raise TransformationError(
+                f"Cannot cast timedelta column '{column}' to {target_type}: durations would become nanosecond counts"
+            )
 
         if target_type == "string":
             df[column] = df[column].astype(str)
