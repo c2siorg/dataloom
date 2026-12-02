@@ -3,8 +3,8 @@
 Each supported upload format is described by a :class:`FileFormat` entry that
 knows how to read it into a DataFrame, write a DataFrame back out, and what
 media type to serve it with. The rest of the application stays format-agnostic:
-transforms operate purely on DataFrames, and the working copy is kept in the
-same native format it was uploaded in.
+transforms operate purely on DataFrames, and project working copies use
+Parquet to preserve inferred and explicitly assigned dtypes between requests.
 
 To add a new format, register one :class:`FileFormat` below — no changes are
 needed in the transform, save, or revert layers.
@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pandas as pd
+import pyarrow as pa
 
 
 @dataclass(frozen=True)
@@ -287,11 +288,18 @@ def _write_parquet(df: pd.DataFrame, path: Path, *_ignored) -> None:
         df.to_parquet(path, index=False)
     except (ValueError, TypeError):
         # pyarrow rejects mixed-type object columns (e.g. a column holding both
-        # ints and strings after cell edits). Stringify object columns and retry
-        # so a parquet write/export never crashes on messy data.
+        # ints and strings after cell edits). Stringify only columns pyarrow
+        # cannot represent, preserving nulls and dtypes in unrelated columns.
         coerced = df.copy()
-        obj_cols = coerced.select_dtypes(include="object").columns
-        coerced[obj_cols] = coerced[obj_cols].astype(str)
+        coerced_columns = []
+        for column in df.select_dtypes(include="object").columns:
+            try:
+                pa.array(df[column], from_pandas=True)
+            except (pa.ArrowException, TypeError, ValueError):
+                coerced[column] = df[column].astype("string")
+                coerced_columns.append(column)
+        if not coerced_columns:
+            raise
         coerced.to_parquet(path, index=False)
 
 

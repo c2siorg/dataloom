@@ -7,7 +7,13 @@ from unittest.mock import patch
 import pytest
 
 from app.config import get_settings
-from app.services.file_service import _copy_path_for, get_original_path, store_upload
+from app.services.file_service import (
+    _copy_path_for,
+    delete_project_files,
+    get_original_path,
+    restore_original,
+    store_upload,
+)
 
 
 class MockUploadFile:
@@ -32,13 +38,11 @@ class TestStoreUploadExtension:
         with (
             patch("app.services.file_service.sanitize_filename", return_value="data.csv"),
             patch("app.services.file_service.resolve_upload_path", return_value=original),
-            patch("shutil.copy2"),
         ):
             result_original, result_copy = store_upload(file)
 
         assert result_original == original
-        # copy path is derived from original by inserting _copy
-        assert str(result_copy).endswith("_copy.csv")
+        assert result_copy == tmp_path / "data_copy.csv.parquet"
 
     def test_uppercase_csv_extension_is_accepted(self, tmp_path):
         """Extension check must be case-insensitive (.CSV → accepted)."""
@@ -48,7 +52,6 @@ class TestStoreUploadExtension:
         with (
             patch("app.services.file_service.sanitize_filename", return_value="DATA.CSV"),
             patch("app.services.file_service.resolve_upload_path", return_value=original),
-            patch("shutil.copy2"),
         ):
             # Should not raise
             store_upload(file)
@@ -62,12 +65,10 @@ class TestStoreUploadExtension:
         with (
             patch("app.services.file_service.sanitize_filename", return_value=filename),
             patch("app.services.file_service.resolve_upload_path", return_value=original),
-            patch("shutil.copy2"),
         ):
             result_original, result_copy = store_upload(file)
 
-        ext = original.suffix
-        assert str(result_copy).endswith(f"_copy{ext}")
+        assert result_copy == _copy_path_for(original)
 
     def test_unsupported_format_raises_value_error(self):
         """A file in an unregistered format must raise ValueError before touching disk."""
@@ -101,24 +102,51 @@ class TestStoreUploadExtension:
 
 
 class TestCopyOriginalPaths:
-    """Working copy must keep the native extension, and the original must be
-    recoverable from it for any supported format. This is the exact bug the
-    refactor fixed (the old code hardcoded .csv)."""
+    """Parquet working copies encode the source format and remain reversible."""
 
     @pytest.mark.parametrize("ext", [".csv", ".tsv", ".json", ".xls", ".xlsx", ".parquet"])
     def test_copy_path_preserves_extension(self, ext):
         original = Path(f"/uploads/abc123_data{ext}")
-        assert _copy_path_for(original) == Path(f"/uploads/abc123_data_copy{ext}")
+        expected = f"/uploads/abc123_data_copy{ext}" if ext == ".parquet" else f"/uploads/abc123_data_copy{ext}.parquet"
+        assert _copy_path_for(original) == Path(expected)
 
     @pytest.mark.parametrize("ext", [".csv", ".tsv", ".json", ".xls", ".xlsx", ".parquet"])
     def test_original_recovered_from_copy(self, ext):
-        copy = f"/uploads/abc123_data_copy{ext}"
+        copy = f"/uploads/abc123_data_copy{ext}" if ext == ".parquet" else f"/uploads/abc123_data_copy{ext}.parquet"
         assert get_original_path(copy) == Path(f"/uploads/abc123_data{ext}")
 
     @pytest.mark.parametrize("ext", [".csv", ".tsv", ".json", ".xls", ".xlsx", ".parquet"])
     def test_round_trip_is_stable(self, ext):
         original = Path(f"/uploads/x_report{ext}")
         assert get_original_path(str(_copy_path_for(original))) == original
+
+    @pytest.mark.parametrize("ext", [".csv", ".tsv", ".json", ".xls", ".xlsx", ".parquet"])
+    def test_legacy_copy_paths_remain_supported(self, ext):
+        assert get_original_path(f"/uploads/legacy_copy{ext}") == Path(f"/uploads/legacy{ext}")
+
+    def test_restore_original_rebuilds_parquet_working_copy(self, tmp_path):
+        import pandas as pd
+
+        original = tmp_path / "dates.csv"
+        original.write_text("when\n2024-01-01\nTBD\n2024-01-03\nTBD\n2024-01-05\n")
+        working = _copy_path_for(original)
+        pd.DataFrame({"when": ["stale"]}).to_parquet(working, index=False)
+
+        restore_original(str(original), str(working))
+
+        restored = pd.read_parquet(working)
+        assert restored["when"].tolist() == ["2024-01-01", "TBD", "2024-01-03", "TBD", "2024-01-05"]
+
+    def test_delete_project_files_removes_new_and_original_paths(self, tmp_path):
+        original = tmp_path / "report.csv"
+        working = _copy_path_for(original)
+        original.touch()
+        working.touch()
+
+        delete_project_files(str(working))
+
+        assert not original.exists()
+        assert not working.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -136,7 +164,6 @@ class TestStoreUploadSize:
         with (
             patch("app.services.file_service.sanitize_filename", return_value="small.csv"),
             patch("app.services.file_service.resolve_upload_path", return_value=original),
-            patch("shutil.copy2"),
         ):
             store_upload(file)  # must not raise
 
@@ -150,7 +177,6 @@ class TestStoreUploadSize:
         with (
             patch("app.services.file_service.sanitize_filename", return_value="exact.csv"),
             patch("app.services.file_service.resolve_upload_path", return_value=original),
-            patch("shutil.copy2"),
         ):
             store_upload(file)  # must not raise
 
@@ -196,7 +222,6 @@ class TestStoreUploadSize:
         with (
             patch("app.services.file_service.sanitize_filename", return_value="at_limit.csv"),
             patch("app.services.file_service.resolve_upload_path", return_value=original),
-            patch("shutil.copy2"),
         ):
             store_upload(file)  # must not raise
 
@@ -208,8 +233,7 @@ class TestStoreUploadSize:
 
 class TestStoreUploadPointerReset:
     def test_file_pointer_is_reset_before_write(self, tmp_path):
-        """After the size check the file pointer must be at position 0
-        so shutil.copyfileobj writes the complete file content."""
+        """The original upload must be stored completely after size validation."""
         content = b"col1,col2\n1,2\n3,4\n"
         file = MockUploadFile("data.csv", content)
         original = tmp_path / "data.csv"
@@ -217,7 +241,6 @@ class TestStoreUploadPointerReset:
         with (
             patch("app.services.file_service.sanitize_filename", return_value="data.csv"),
             patch("app.services.file_service.resolve_upload_path", return_value=original),
-            patch("shutil.copy2"),
         ):
             store_upload(file)
 
@@ -238,7 +261,6 @@ class TestStoreUploadPointerReset:
         with (
             patch("app.services.file_service.sanitize_filename", return_value="multi_chunk.csv"),
             patch("app.services.file_service.resolve_upload_path", return_value=original),
-            patch("shutil.copy2"),
         ):
             store_upload(file)
 
@@ -301,7 +323,7 @@ class TestValidatedWriteSinglePass:
         assert reader.bytes_read == len(content)
         # Each full 64 KB chunk, the partial tail, and the empty read that ends the loop.
         assert reader.calls == len(content) // 65_536 + 2
-        assert sorted(p.name for p in tmp_path.iterdir()) == ["data.csv", "data_copy.csv"]
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["data.csv"]
 
     def test_oversized_upload_leaves_no_part_file(self, tmp_path, small_limit):
         reader = CountingReader(b"x" * (self.LIMIT + 1))
