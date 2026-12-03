@@ -362,6 +362,47 @@ def test_transform_filter_nan_value_returns_400(client, project_id):
     assert "Invalid numeric value" in response.json()["detail"]
 
 
+def test_transform_filter_timedelta_unparseable_value_returns_400(client, tmp_path):
+    # Filtering a timedelta column for an unparseable value silently
+    # returned no rows for "=" (and every row, NaT ones included, for
+    # "!=") instead of a client error.
+    import pandas as pd
+
+    parquet_path = tmp_path / "durations.parquet"
+    pd.DataFrame(
+        {
+            "dur": pd.to_timedelta(["1 days", "2 days", None]),
+            "name": ["a", "b", "c"],
+        }
+    ).to_parquet(parquet_path, index=False)
+    with open(parquet_path, "rb") as f:
+        upload = client.post(
+            "/projects/upload",
+            files={"file": ("durations.parquet", f, "application/octet-stream")},
+            data={"projectName": "Durations", "projectDescription": "fixture"},
+        )
+    assert upload.status_code == 200, upload.text
+    pid = upload.json()["project_id"]
+
+    for condition in ("=", "!="):
+        response = client.post(
+            f"/projects/{pid}/transform",
+            json={
+                "operation_type": "filter",
+                "parameters": {"column": "dur", "condition": condition, "value": "garbage"},
+            },
+        )
+        assert response.status_code == 400, response.text
+        assert "Invalid timedelta value" in response.json()["detail"]
+
+    # The working copy must be untouched: a later read still returns the
+    # durations.
+    response = client.get(f"/projects/get/{pid}")
+    assert response.status_code == 200, response.text
+    assert response.json()["columns"] == ["dur", "name"]
+    assert [row[0] for row in response.json()["rows"]] == ["P1D", "P2D", None]
+
+
 def test_transform_change_cell_int64_overflow_returns_400(client, project_id):
     # Editing the int "age" column (col_index 2) to 2**63 used to return
     # HTTP 500: pandas raised an uncaught AssertionError on assignment.

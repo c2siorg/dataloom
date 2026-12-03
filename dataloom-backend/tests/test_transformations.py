@@ -175,6 +175,24 @@ class TestFilter:
         assert len(result) == 1
         assert str(result.iloc[0]["when"]) == "2024-02-01 00:00:00"
 
+    def test_filter_invalid_timedelta_value(self):
+        # A timedelta column had no parseability check, so an unparseable
+        # value silently returned no rows for "=" and every row (NaT ones
+        # included) for "!=" — the same silent-wrong-result pair as the
+        # datetime (#619) and numeric-NaN (#659) filters.
+        df = pd.DataFrame({"dur": pd.to_timedelta(["1 days", "2 days", None])})
+        for condition in ("=", "!=", ">", "<", ">=", "<="):
+            with pytest.raises(TransformationError, match="Invalid timedelta value"):
+                apply_filter(df, "dur", condition, "garbage")
+
+    def test_filter_valid_timedelta_value_still_filters(self):
+        df = pd.DataFrame({"dur": pd.to_timedelta(["1 days", "2 days", None]), "name": ["a", "b", "c"]})
+        assert apply_filter(df, "dur", "=", "1 days")["name"].tolist() == ["a"]
+        assert apply_filter(df, "dur", ">", "1 days")["name"].tolist() == ["b"]
+        # "contains" matches the string form and is not a comparison op,
+        # so it keeps working on the unvalidated path.
+        assert apply_filter(df, "dur", "contains", "days")["name"].tolist() == ["a", "b"]
+
     def test_filter_mixed_type_column_ordering_is_client_error(self):
         df = pd.DataFrame({"a": [1, "two", 3.0]})
         with pytest.raises(TransformationError, match="Cannot apply filter condition"):
