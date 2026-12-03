@@ -55,6 +55,12 @@ class PipelineCheckStepsRequest(PipelineApplyRequest):
     steps: list[PipelineStepInput]
 
 
+class PipelinePreviewStepRequest(PipelineCheckStepsRequest):
+    """Request to preview dataset state after applying the first N draft steps."""
+
+    step_index: int = Field(ge=0, description="Zero-based index of the step to preview up to")
+
+
 class PipelineStepResponse(PipelineStepInput):
     """One step of a stored pipeline: the stored pair plus its position."""
 

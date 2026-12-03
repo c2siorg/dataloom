@@ -32,6 +32,8 @@ interface PipelineDraftValue {
   removeStep: (id: string) => void;
   /** Move a step up (-1) or down (+1) in the run order. */
   moveStep: (id: string, direction: -1 | 1) => void;
+  /** Reorder a step from one index to another (e.g. via drag-and-drop). */
+  reorderStep: (fromIndex: number, toIndex: number) => void;
   clearDraft: () => void;
 }
 
@@ -91,6 +93,24 @@ export function PipelineDraftProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const reorderStep = useCallback((fromIndex: number, toIndex: number) => {
+    setSteps((prev) => {
+      if (
+        fromIndex === toIndex ||
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= prev.length ||
+        toIndex >= prev.length
+      ) {
+        return prev;
+      }
+      const next = [...prev];
+      const [moved] = next.splice(fromIndex, 1);
+      next.splice(toIndex, 0, moved!);
+      return next;
+    });
+  }, []);
+
   const clearDraft = useCallback(() => {
     setSteps([]);
   }, []);
@@ -101,8 +121,8 @@ export function PipelineDraftProvider({ children }: { children: ReactNode }) {
   }, [projectId, clearDraft]);
 
   const value = useMemo<PipelineDraftValue>(
-    () => ({ steps, addStep, removeStep, moveStep, clearDraft }),
-    [steps, addStep, removeStep, moveStep, clearDraft],
+    () => ({ steps, addStep, removeStep, moveStep, reorderStep, clearDraft }),
+    [steps, addStep, removeStep, moveStep, reorderStep, clearDraft],
   );
 
   return <PipelineDraftContext.Provider value={value}>{children}</PipelineDraftContext.Provider>;
