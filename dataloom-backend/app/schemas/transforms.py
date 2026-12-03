@@ -304,6 +304,35 @@ class BinNumericParams(BaseModel):
         return self
 
 
+class RankMethod(StrEnum):
+    """Supported tie-breaking methods for numeric ranking."""
+
+    average = "average"
+    min = "min"
+    max = "max"
+    first = "first"
+    dense = "dense"
+
+
+class RankNaOption(StrEnum):
+    """How missing values are handled when ranking."""
+
+    keep = "keep"
+    top = "top"
+    bottom = "bottom"
+
+
+class RankNumericParams(BaseModel):
+    """Parameters for computing rank or percentile rank on a numeric column."""
+
+    column: str
+    method: RankMethod = RankMethod.average
+    ascending: bool = True
+    pct: bool = False
+    na_option: RankNaOption = RankNaOption.keep
+    output_column: str | None = None
+
+
 class TrimWhitespaceParams(BaseModel):
     """Parameters for trimming whitespace from columns."""
 
@@ -456,6 +485,7 @@ class TransformationInput(BaseModel):
     encode_categorical_params: EncodeCategoricalParams | None = None
     math_transform_params: MathTransformParams | None = None
     bin_numeric_params: BinNumericParams | None = None
+    rank_numeric_params: RankNumericParams | None = None
 
 
 class BasicQueryResponse(BaseModel):
