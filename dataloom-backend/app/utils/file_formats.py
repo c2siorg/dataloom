@@ -230,7 +230,14 @@ def _read_xlsx(path: Path) -> pd.DataFrame:
 
 
 def _write_xlsx(df: pd.DataFrame, path: Path, *_ignored) -> None:
-    df.to_excel(path, index=False)
+    tz_cols = [col for col in df.columns if isinstance(df[col].dtype, pd.DatetimeTZDtype)]
+    if tz_cols:
+        export_df = df.copy()
+        for col in tz_cols:
+            export_df[col] = export_df[col].dt.tz_localize(None)
+        export_df.to_excel(path, index=False)
+    else:
+        df.to_excel(path, index=False)
 
 
 # --- Parquet --------------------------------------------------------------
