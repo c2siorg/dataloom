@@ -65,3 +65,5 @@ export const ENCODE_CATEGORICAL = "encodeCategorical";
 export const MATH_TRANSFORM = "mathTransform";
 /** Numeric binning and discretization operations */
 export const BIN_NUMERIC = "binNumeric";
+/** Compute rolling or cumulative window aggregations */
+export const ROLLING_WINDOW = "rollingWindow";
