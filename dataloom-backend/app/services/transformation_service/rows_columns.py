@@ -292,19 +292,23 @@ def change_cell_value(
     col_dtype = df[column_name].dtype
 
     if value == "" or value is None:
-        # Clearing a cell stores Python None. Numeric columns are upcast to
-        # object so None can coexist with the remaining values (int64 has no
-        # null sentinel; we upcast float64 too for consistency with the int
-        # path, even though NaN would fit natively).
-        if pd.api.types.is_integer_dtype(col_dtype) or pd.api.types.is_float_dtype(col_dtype):
-            df[column_name] = df[column_name].astype(object)
+        if pd.api.types.is_integer_dtype(col_dtype):
+            # A plain numpy int64 column has no null sentinel, and assigning
+            # None raises or upcasts to object. Use pandas' nullable Int64
+            # dtype (matching boolean) so the column stays integer.
+            df[column_name] = df[column_name].astype("Int64")
+            value = pd.NA
+        elif pd.api.types.is_float_dtype(col_dtype):
+            # Float columns already support NaN natively.
+            value = float("nan")
         elif pd.api.types.is_bool_dtype(col_dtype):
             # A plain numpy bool column has no null sentinel either, and
             # assigning None raises. Use pandas' nullable boolean dtype (the
             # same one add_row uses) so the column stays boolean.
             df[column_name] = df[column_name].astype("boolean")
-
-        value = None
+            value = None
+        else:
+            value = None
     else:
         if pd.api.types.is_integer_dtype(col_dtype):
             normalized = str(value).strip()
