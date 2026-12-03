@@ -643,14 +643,18 @@ class TestChangeCellValue:
         with pytest.raises(TransformationError, match="as boolean"):
             change_cell_value(df, 0, 2, "foo")
 
-    # empty-string clears numeric cell and upcasts the column
     def test_clear_numeric_cell_stores_none(self, sample_df):
         result = change_cell_value(sample_df, 0, 2, "")
 
-        assert result.iloc[0]["age"] is None
+        assert pd.isna(result.iloc[0]["age"])
+        assert result["age"].dtype == "Int64"
 
-        # Column is upcast to object so None can coexist with remaining ints.
-        assert result["age"].dtype == object
+    def test_clear_float_cell_stores_nan_and_keeps_dtype(self):
+        df = pd.DataFrame({"name": ["A", "B", "C"], "score": [1.5, 2.5, 3.5]})
+        result = change_cell_value(df, 0, 2, "")
+
+        assert pd.isna(result.iloc[0]["score"])
+        assert pd.api.types.is_float_dtype(result["score"].dtype)
 
     def test_clear_boolean_cell_stores_missing_value_and_keeps_dtype(self):
         df = pd.DataFrame(
