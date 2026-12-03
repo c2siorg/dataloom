@@ -48,6 +48,7 @@ class OperationType(StrEnum):
     encodeCategorical = "encodeCategorical"
     mathTransform = "mathTransform"
     binNumeric = "binNumeric"
+    textTransform = "textTransform"
 
 
 class DropDup(StrEnum):

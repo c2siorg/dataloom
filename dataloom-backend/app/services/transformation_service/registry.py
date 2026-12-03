@@ -370,6 +370,18 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
         ),
         reusable=True,
     ),
+    OperationType.textTransform: TransformationSpec(
+        func="text_transform",
+        label="Transform text casing and patterns",
+        params_field="text_transform_params",
+        missing_error="Text transform parameters required",
+        build_args=lambda d: (
+            d["text_transform_params"]["column"],
+            d["text_transform_params"].get("mode", "alphanumeric_only"),
+            d["text_transform_params"].get("output_column"),
+        ),
+        reusable=True,
+    ),
 }
 
 # Fail loudly at import if a new OperationType is added without a registry entry,

@@ -12,6 +12,7 @@ from app.services.transformation_service.cleaning import (
     standardize_case,
     standardize_dates,
     string_replace,
+    text_transform,
     trim_whitespace,
 )
 from app.services.transformation_service.combine import (
@@ -101,5 +102,6 @@ __all__ = [
     "standardize_case",
     "standardize_dates",
     "string_replace",
+    "text_transform",
     "trim_whitespace",
 ]
