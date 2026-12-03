@@ -1,5 +1,6 @@
 import {
   LuArrowUpDown,
+  LuBarChart2,
   LuCalendar,
   LuCaseSensitive,
   LuCode,
@@ -16,6 +17,7 @@ import {
   LuSigma,
   LuSlidersHorizontal,
   LuTable2,
+  LuTags,
 } from "react-icons/lu";
 import FilterForm from "../../forms/FilterForm";
 import SortForm from "../../forms/SortForm";
@@ -34,6 +36,8 @@ import DropNaForm from "../../forms/DropNaForm";
 import SampleRowsForm from "../../forms/SampleRowsForm";
 import FormulaColumnForm from "../../forms/FormulaColumnForm";
 import HandleOutliersForm from "../../forms/HandleOutliersForm";
+import BinNumericForm from "../../forms/BinNumericForm";
+import EncodeCategoricalForm from "../../forms/EncodeCategoricalForm";
 import { registerFeature } from "../featureRegistry";
 
 /**
@@ -62,6 +66,12 @@ registerFeature({
     { name: "PivotTableForm", title: "Pivot Table", component: PivotTableForm },
     { name: "MeltForm", title: "Melt (Unpivot)", component: MeltForm },
     { name: "HandleOutliersForm", title: "Handle Outliers", component: HandleOutliersForm },
+    { name: "BinNumericForm", title: "Bin Numeric", component: BinNumericForm },
+    {
+      name: "EncodeCategoricalForm",
+      title: "Encode Categorical",
+      component: EncodeCategoricalForm,
+    },
   ],
   menu: [
     // Data ▸ Transform
@@ -218,6 +228,28 @@ registerFeature({
       disabledInPreview: true,
       activePanel: "StandardizeCaseForm",
       hover: "Standardize text casing in one or all string columns.",
+    },
+    {
+      ribbon: "Data",
+      group: "Transform",
+      order: 13,
+      label: "Bin Numeric",
+      icon: LuBarChart2,
+      action: { togglePanel: "BinNumericForm" },
+      disabledInPreview: true,
+      activePanel: "BinNumericForm",
+      hover: "Discretize numeric values into equal-width, quantile, or custom bins.",
+    },
+    {
+      ribbon: "Data",
+      group: "Transform",
+      order: 14,
+      label: "Encode",
+      icon: LuTags,
+      action: { togglePanel: "EncodeCategoricalForm" },
+      disabledInPreview: true,
+      activePanel: "EncodeCategoricalForm",
+      hover: "Encode categorical values using one-hot, label, or frequency encoding.",
     },
     // Data ▸ Query
     {
