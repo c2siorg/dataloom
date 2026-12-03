@@ -1,5 +1,6 @@
 import {
   LuArrowUpDown,
+  LuCalculator,
   LuCalendar,
   LuCaseSensitive,
   LuCode,
@@ -7,9 +8,11 @@ import {
   LuDice5,
   LuEraser,
   LuFilter,
+  LuGauge,
   LuGroup,
   LuLayoutList,
   LuListX,
+  LuMinimize2,
   LuRefreshCw,
   LuReplace,
   LuScissors,
@@ -34,6 +37,9 @@ import DropNaForm from "../../forms/DropNaForm";
 import SampleRowsForm from "../../forms/SampleRowsForm";
 import FormulaColumnForm from "../../forms/FormulaColumnForm";
 import HandleOutliersForm from "../../forms/HandleOutliersForm";
+import ScaleNumericForm from "../../forms/ScaleNumericForm";
+import ClipNumericForm from "../../forms/ClipNumericForm";
+import MathTransformForm from "../../forms/MathTransformForm";
 import { registerFeature } from "../featureRegistry";
 
 /**
@@ -62,6 +68,9 @@ registerFeature({
     { name: "PivotTableForm", title: "Pivot Table", component: PivotTableForm },
     { name: "MeltForm", title: "Melt (Unpivot)", component: MeltForm },
     { name: "HandleOutliersForm", title: "Handle Outliers", component: HandleOutliersForm },
+    { name: "ScaleNumericForm", title: "Scale Numeric", component: ScaleNumericForm },
+    { name: "ClipNumericForm", title: "Clip Numeric", component: ClipNumericForm },
+    { name: "MathTransformForm", title: "Math Transform", component: MathTransformForm },
   ],
   menu: [
     // Data ▸ Transform
@@ -218,6 +227,39 @@ registerFeature({
       disabledInPreview: true,
       activePanel: "StandardizeCaseForm",
       hover: "Standardize text casing in one or all string columns.",
+    },
+    {
+      ribbon: "Data",
+      group: "Transform",
+      order: 13,
+      label: "Scale",
+      icon: LuGauge,
+      action: { togglePanel: "ScaleNumericForm" },
+      disabledInPreview: true,
+      activePanel: "ScaleNumericForm",
+      hover: "Scale or normalize numeric column values (Min-Max, Z-score, Robust, MaxAbs).",
+    },
+    {
+      ribbon: "Data",
+      group: "Transform",
+      order: 14,
+      label: "Clip",
+      icon: LuMinimize2,
+      action: { togglePanel: "ClipNumericForm" },
+      disabledInPreview: true,
+      activePanel: "ClipNumericForm",
+      hover: "Clamp numeric column values within lower and/or upper bounds.",
+    },
+    {
+      ribbon: "Data",
+      group: "Transform",
+      order: 15,
+      label: "Math",
+      icon: LuCalculator,
+      action: { togglePanel: "MathTransformForm" },
+      disabledInPreview: true,
+      activePanel: "MathTransformForm",
+      hover: "Apply log, log10, log1p, exp, sqrt, or abs to a numeric column.",
     },
     // Data ▸ Query
     {
