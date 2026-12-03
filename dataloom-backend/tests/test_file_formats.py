@@ -382,3 +382,24 @@ class TestSanitizeFormulaCells:
         sanitize_formula_cells(df)
 
         assert list(df.columns) == ["=2+5"]
+
+
+def test_write_xlsx_strips_timezone_from_datetimetz_columns(tmp_path):
+    """Exporting timezone-aware datetime columns to .xlsx strips tz info without mutating input."""
+    from app.utils.file_formats import _write_xlsx
+
+    df = pd.DataFrame(
+        {
+            "event": ["a", "b"],
+            "ts": pd.to_datetime(["2024-01-01T10:00:00Z", "2024-01-01T12:00:00+02:00"], utc=True),
+        }
+    )
+    out_path = tmp_path / "tz_export.xlsx"
+
+    _write_xlsx(df, out_path)
+
+    assert out_path.exists()
+    assert isinstance(df["ts"].dtype, pd.DatetimeTZDtype)
+    read_back = pd.read_excel(out_path)
+    assert list(read_back["event"]) == ["a", "b"]
+    assert len(read_back) == 2
