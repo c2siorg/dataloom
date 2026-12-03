@@ -69,6 +69,15 @@ def apply_filter(df: pd.DataFrame, column: str, condition: str, value: str) -> p
             pd.to_datetime(value)
         except (ValueError, TypeError, OverflowError):
             raise TransformationError(f"Invalid datetime value: {value}") from None
+    elif pd.api.types.is_timedelta64_dtype(df[column].dtype) and condition in ("=", "!=", ">", "<", ">=", "<="):
+        # Same hole as the datetime branch above, for durations: without a
+        # parseability check, an unparseable value silently returns no rows
+        # for "=" (and every row, NaT ones included, for "!="), because a
+        # timedelta never equals a string. Validate here and reject it.
+        try:
+            pd.to_timedelta(value)
+        except (ValueError, TypeError, OverflowError):
+            raise TransformationError(f"Invalid timedelta value: {value}") from None
 
     ops = {
         "=": lambda col, val: (
