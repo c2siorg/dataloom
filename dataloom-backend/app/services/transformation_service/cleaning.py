@@ -7,7 +7,7 @@ from datetime import date, datetime
 
 import pandas as pd
 
-from app.schemas import FillStrategy
+from app.schemas import DateComponent, FillStrategy
 from app.services.transformation_service.common import (
     TransformationError,
     _cast_to_bool,
@@ -524,3 +524,90 @@ def string_replace(df: pd.DataFrame, column: str, find_value: str, replace_value
     df = df.copy()
     df[column] = df[column].astype(str).str.replace(find_value, replace_value, regex=False)
     return df
+
+
+def extract_date_part(
+    df: pd.DataFrame,
+    column: str,
+    component: str = "year",
+    output_column: str | None = None,
+) -> pd.DataFrame:
+    """Extract a temporal component (year, month, day, day_of_week, hour, quarter) from a datetime column.
+
+    All datetime parsing normalizes values to UTC (``utc=True``) so mixed-offset strings
+    are handled consistently without falling back to object dtype. Timezone-aware timestamps
+    therefore reflect their UTC wall-clock components.
+
+    Args:
+        df: Source DataFrame.
+        column: Column name containing dates or timestamps.
+        component: Temporal component name: 'year', 'month', 'day', 'day_of_week', 'hour', or 'quarter'.
+        output_column: Destination column name. Defaults to '{column}_{component}'.
+            Pass the column name itself to overwrite in-place.
+
+    Returns:
+        Transformed DataFrame.
+
+    Raises:
+        TransformationError: If the column is missing, component is invalid, values cannot be
+            parsed as dates, or output column collides with an existing column.
+    """
+    column_stripped = column.strip()
+    stripped_to_original = {col.strip(): col for col in df.columns}
+    if column_stripped not in stripped_to_original:
+        available = list(df.columns)
+        raise TransformationError(f"Column '{column}' not found. Available columns: {available}")
+    column = stripped_to_original[column_stripped]
+
+    valid_components = {c.value for c in DateComponent}
+    comp_str = str(component).lower().strip()
+    if comp_str not in valid_components:
+        raise TransformationError(
+            f"Unknown date component: '{component}'. Supported components: {sorted(valid_components)}"
+        )
+
+    if output_column is not None:
+        out_col_clean = output_column.strip()
+        if not out_col_clean:
+            raise TransformationError("output_column must not be empty or whitespace only.")
+        if out_col_clean in stripped_to_original and out_col_clean != column_stripped:
+            raise TransformationError(
+                f"Output column '{out_col_clean}' already exists in DataFrame. Please specify a distinct output_column."
+            )
+        target_col = column if out_col_clean == column_stripped else out_col_clean
+    else:
+        target_col = f"{column}_{comp_str}"
+        if target_col in df.columns:
+            raise TransformationError(
+                f"Output column '{target_col}' already exists in DataFrame. Please specify a distinct output_column."
+            )
+
+    series = df[column]
+    if pd.api.types.is_bool_dtype(series) or pd.api.types.is_numeric_dtype(series):
+        raise TransformationError(
+            f"Column '{column}' is numeric or boolean. "
+            "Date component extraction requires a date, timestamp, or string column."
+        )
+
+    try:
+        parsed_dates = pd.to_datetime(series, errors="coerce", utc=True)
+    except Exception as err:
+        raise TransformationError(f"Column '{column}' could not be parsed as datetime: {err}") from err
+
+    non_null_original = series.dropna()
+    if not non_null_original.empty and parsed_dates.dropna().empty:
+        raise TransformationError(f"Column '{column}' could not be parsed as datetime.")
+
+    getters = {
+        DateComponent.year.value: lambda dt: dt.year,
+        DateComponent.month.value: lambda dt: dt.month,
+        DateComponent.day.value: lambda dt: dt.day,
+        DateComponent.day_of_week.value: lambda dt: dt.dayofweek,
+        DateComponent.hour.value: lambda dt: dt.hour,
+        DateComponent.quarter.value: lambda dt: dt.quarter,
+    }
+
+    extracted = getters[comp_str](parsed_dates.dt)
+    result_df = df.copy()
+    result_df[target_col] = extracted.astype("Int64")
+    return result_df
