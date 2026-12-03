@@ -7,7 +7,7 @@ from datetime import date, datetime
 
 import pandas as pd
 
-from app.schemas import FillStrategy
+from app.schemas import FillStrategy, TextTransformCase
 from app.services.transformation_service.common import (
     TransformationError,
     _cast_to_bool,
@@ -524,3 +524,86 @@ def string_replace(df: pd.DataFrame, column: str, find_value: str, replace_value
     df = df.copy()
     df[column] = df[column].astype(str).str.replace(find_value, replace_value, regex=False)
     return df
+
+
+def text_transform(
+    df: pd.DataFrame,
+    column: str,
+    mode: str = "alphanumeric_only",
+    output_column: str | None = None,
+) -> pd.DataFrame:
+    """Apply pattern cleaning or sentence-style capitalization to a text column.
+
+    Narrowed to modes not covered by ``standardizeCase`` (which handles ``lower``,
+    ``upper``, ``title``, and ``sentence``):
+    - ``alphanumeric_only``: Strips non-alphanumeric punctuation and symbols (including
+      underscores) while preserving whitespace.
+    - ``capitalize``: Capitalizes the first character of the string and lowercases the rest.
+
+    Args:
+        df: Source DataFrame.
+        column: Column name to transform.
+        mode: Text transformation mode ('alphanumeric_only' or 'capitalize').
+        output_column: Destination column name. If omitted, transforms in-place.
+
+    Returns:
+        Transformed DataFrame.
+
+    Raises:
+        TransformationError: If the column does not exist, mode is unknown,
+            column is non-text, or output_column collides.
+    """
+    column_stripped = column.strip()
+    stripped_to_original = {col.strip(): col for col in df.columns}
+    if column_stripped not in stripped_to_original:
+        available = list(df.columns)
+        raise TransformationError(f"Column '{column}' not found. Available columns: {available}")
+    column = stripped_to_original[column_stripped]
+
+    valid_modes = {m.value for m in TextTransformCase}
+    mode_str = str(mode).lower().strip()
+    if mode_str not in valid_modes:
+        raise TransformationError(f"Unknown text transform mode: '{mode}'. Supported modes: {sorted(valid_modes)}")
+
+    target_col = column
+    if output_column is not None:
+        out_col_clean = output_column.strip()
+        if not out_col_clean:
+            raise TransformationError("output_column must not be empty or whitespace only.")
+        if out_col_clean in stripped_to_original and out_col_clean != column_stripped:
+            raise TransformationError(
+                f"Output column '{out_col_clean}' already exists in DataFrame. Please specify a distinct output_column."
+            )
+        target_col = column if out_col_clean == column_stripped else out_col_clean
+
+    series = df[column]
+    if (
+        pd.api.types.is_bool_dtype(series)
+        or (pd.api.types.is_numeric_dtype(series) and not series.isna().all())
+        or pd.api.types.is_datetime64_any_dtype(series)
+    ):
+        raise TransformationError(
+            f"Column '{column}' is not a text column. Text transformations require string or object data."
+        )
+
+    non_null = series.dropna()
+    if non_null.empty:
+        result_df = df.copy()
+        if target_col != column:
+            result_df[target_col] = pd.Series(None, index=df.index, dtype=object)
+        return result_df
+
+    result_df = df.copy()
+    mask = series.notna()
+    result_col = pd.Series(index=series.index, dtype=object)
+    str_series = series.loc[mask].astype(str)
+
+    if mode_str == TextTransformCase.capitalize.value:
+        transformed = str_series.str.capitalize()
+    else:
+        # Explicitly strip punctuation and underscores while preserving whitespace
+        transformed = str_series.str.replace(r"[^\w\s]|_", "", regex=True)
+
+    result_col.loc[mask] = transformed
+    result_df[target_col] = result_col.where(mask, None)
+    return result_df

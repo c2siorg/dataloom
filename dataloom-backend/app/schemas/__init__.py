@@ -126,6 +126,8 @@ from app.schemas.transforms import (
     StandardizeCaseParams,
     StandardizeDatesParams,
     StringReplaceParams,
+    TextTransformCase,
+    TextTransformParams,
     TransformationInput,
     TrimWhitespaceParams,
 )
@@ -236,6 +238,8 @@ __all__ = [
     "StandardizeCaseParams",
     "StandardizeDatesParams",
     "StringReplaceParams",
+    "TextTransformCase",
+    "TextTransformParams",
     "TopValue",
     "TransformationInput",
     "TrimWhitespaceParams",

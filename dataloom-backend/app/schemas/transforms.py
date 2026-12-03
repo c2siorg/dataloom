@@ -304,6 +304,21 @@ class BinNumericParams(BaseModel):
         return self
 
 
+class TextTransformCase(StrEnum):
+    """Supported text transformation modes not covered by standardizeCase."""
+
+    alphanumeric_only = "alphanumeric_only"
+    capitalize = "capitalize"
+
+
+class TextTransformParams(BaseModel):
+    """Parameters for pattern cleaning and capitalize transformation on text columns."""
+
+    column: str
+    mode: TextTransformCase = TextTransformCase.alphanumeric_only
+    output_column: str | None = None
+
+
 class TrimWhitespaceParams(BaseModel):
     """Parameters for trimming whitespace from columns."""
 
@@ -456,6 +471,7 @@ class TransformationInput(BaseModel):
     encode_categorical_params: EncodeCategoricalParams | None = None
     math_transform_params: MathTransformParams | None = None
     bin_numeric_params: BinNumericParams | None = None
+    text_transform_params: TextTransformParams | None = None
 
 
 class BasicQueryResponse(BaseModel):
