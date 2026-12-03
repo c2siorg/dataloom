@@ -381,3 +381,115 @@ class TestCommitUndoableChange:
         assert Path(project.file_path).read_bytes() == original_bytes
         assert db.query(models.ProjectChangeLog).filter_by(project_id=project.project_id).count() == 0
         assert db.query(models.UndoStep).filter_by(project_id=project.project_id).count() == 0
+
+
+class TestPipelineExport:
+    """Tests for standalone pandas script export and portable JSON round-trip."""
+
+    def test_export_pandas_script_executes_standalone(self, client, project_id, tmp_path):
+        import subprocess
+        import sys
+
+        steps = [
+            {
+                "action_type": "filter",
+                "action_details": {"parameters": {"column": "age", "condition": ">", "value": "25"}},
+            },
+            {
+                "action_type": "fillEmpty",
+                "action_details": {
+                    "fill_empty_params": {"column": "city", "strategy": "custom", "custom_value": "Unknown"}
+                },
+            },
+            {
+                "action_type": "standardizeCase",
+                "action_details": {"standardize_case_params": {"column": "name", "case_type": "upper"}},
+            },
+            {"action_type": "sort", "action_details": {"sort_params": {"column": "age", "ascending": False}}},
+        ]
+        created = _create_pipeline(client, project_id, name='Export "Test" Pipeline', steps=steps)
+        assert created.status_code == 200, created.text
+        pipeline_id = created.json()["id"]
+
+        resp = client.get(f"/pipelines/{pipeline_id}/export/script")
+        assert resp.status_code == 200
+        assert "attachment;" in resp.headers.get("content-disposition", "")
+        script = resp.text
+        assert "import dataloom" not in script
+        assert "from app" not in script
+
+        in_csv = tmp_path / "in.csv"
+        out_csv = tmp_path / "out.csv"
+        script_path = tmp_path / "run_pipeline.py"
+        in_csv.write_text("name,age,city\nalice,30,\nbob,20,Boston\ncharlie,35,Denver\n", encoding="utf-8")
+        script_path.write_text(script, encoding="utf-8")
+
+        proc = subprocess.run(
+            [sys.executable, str(script_path), str(in_csv), str(out_csv)], capture_output=True, text=True
+        )
+        assert proc.returncode == 0, proc.stderr
+
+        result = pd.read_csv(out_csv)
+        assert result["name"].tolist() == ["CHARLIE", "ALICE"]
+        assert result["age"].tolist() == [35, 30]
+        assert result["city"].tolist() == ["Denver", "Unknown"]
+
+    def test_export_and_import_json_round_trip(self, client, project_id, target_project_id):
+        steps = [
+            {
+                "action_type": "filter",
+                "action_details": {"parameters": {"column": "age", "condition": ">=", "value": "30"}},
+            },
+            {
+                "action_type": "standardizeCase",
+                "action_details": {"standardize_case_params": {"column": "name", "case_type": "lower"}},
+            },
+            {"action_type": "sort", "action_details": {"sort_params": {"column": "name", "ascending": True}}},
+        ]
+        created = _create_pipeline(client, project_id, name="Round Trip", steps=steps)
+        assert created.status_code == 200
+        pipeline_id = created.json()["id"]
+
+        export_resp = client.get(f"/pipelines/{pipeline_id}/export/json")
+        assert export_resp.status_code == 200
+        exported = export_resp.json()
+        assert exported["version"] == 1
+        assert exported["name"] == "Round Trip"
+        assert [s["action_type"] for s in exported["steps"]] == ["filter", "standardizeCase", "sort"]
+
+        import_resp = client.post(
+            "/pipelines/import",
+            json={
+                "name": exported["name"],
+                "description": exported["description"],
+                "steps": [
+                    {"action_type": s["action_type"], "action_details": s["action_details"]} for s in exported["steps"]
+                ],
+            },
+        )
+        assert import_resp.status_code == 200, import_resp.text
+        reimported = import_resp.json()
+        assert reimported["id"] != pipeline_id
+        assert reimported["name"] == "Round Trip"
+        assert [s["action_type"] for s in reimported["steps"]] == ["filter", "standardizeCase", "sort"]
+        assert reimported["steps"][0]["action_details"] == steps[0]["action_details"]
+
+        apply_resp = client.post(f"/pipelines/{reimported['id']}/apply", json={"project_id": target_project_id})
+        assert apply_resp.status_code == 200, apply_resp.text
+        assert apply_resp.json()["row_count"] >= 1
+
+    def test_import_rejects_non_reusable_step(self, client):
+        resp = client.post(
+            "/pipelines/import",
+            json={
+                "name": "Bad Import",
+                "steps": [{"action_type": "addFile", "action_details": {"file_path": "/tmp/other.csv"}}],
+            },
+        )
+        assert resp.status_code == 400
+        assert "cannot be included in a pipeline" in resp.json()["detail"]
+
+    def test_export_unknown_pipeline_returns_404(self, client):
+        unknown_id = str(uuid.uuid4())
+        assert client.get(f"/pipelines/{unknown_id}/export/script").status_code == 404
+        assert client.get(f"/pipelines/{unknown_id}/export/json").status_code == 404
