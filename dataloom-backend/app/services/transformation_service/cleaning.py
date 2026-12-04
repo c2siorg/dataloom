@@ -332,7 +332,7 @@ def cast_data_type(df: pd.DataFrame, column: str, target_type: str) -> pd.DataFr
             else:
                 df[column] = coerced.astype(float)
         elif target_type == "boolean":
-            df[column] = df[column].apply(lambda v: _cast_to_bool(v, column))
+            df[column] = df[column].apply(lambda v: _cast_to_bool(v, column)).astype("boolean")
         elif target_type == "datetime":
             parsed = pd.to_datetime(df[column], errors="coerce")
             # Nulls and blank strings stay null (the same contract as the
