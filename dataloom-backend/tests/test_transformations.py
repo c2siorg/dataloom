@@ -1490,6 +1490,18 @@ class TestCastDataType:
         assert result["flag"].iloc[4]
         assert not result["flag"].iloc[5]
 
+    def test_cast_to_boolean_with_nulls_preserves_bool_dtype(self):
+        from app.utils.pandas_helpers import map_dtype
+
+        df = pd.DataFrame({"flag": ["true", "false", None, "true"]})
+        result = cast_data_type(df, "flag", "boolean")
+        assert str(result["flag"].dtype) == "boolean"
+        assert map_dtype(result["flag"].dtype) == "bool"
+        assert bool(result["flag"].iloc[0]) is True
+        assert bool(result["flag"].iloc[1]) is False
+        assert pd.isna(result["flag"].iloc[2])
+        assert bool(result["flag"].iloc[3]) is True
+
     def test_cast_to_boolean_rejects_unrecognised_values(self):
         df = pd.DataFrame({"flag": ["maybe", "true"]})
         with pytest.raises(TransformationError, match="Cannot interpret 'maybe' as boolean"):
@@ -1503,10 +1515,10 @@ class TestCastDataType:
     def test_cast_to_boolean_accepts_integral_floats_and_keeps_nulls(self):
         df = pd.DataFrame({"flag": [1.0, 0.0, None, ""]})
         result = cast_data_type(df, "flag", "boolean")
-        assert result["flag"].iloc[0] is True
-        assert result["flag"].iloc[1] is False
-        assert result["flag"].iloc[2] is None
-        assert result["flag"].iloc[3] is None
+        assert bool(result["flag"].iloc[0]) is True
+        assert bool(result["flag"].iloc[1]) is False
+        assert pd.isna(result["flag"].iloc[2])
+        assert pd.isna(result["flag"].iloc[3])
 
     def test_cast_to_datetime(self):
         df = pd.DataFrame({"date": ["2024-01-01", "2024-06-15"]})
