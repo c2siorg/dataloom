@@ -799,24 +799,31 @@ def bin_numeric(
             )
             binned = _cat_to_object_series(cat_series, use_str=(labels is None))
     elif method_str == "equal_frequency":
-        try:
-            cat_series = pd.qcut(
-                series_numeric,
-                q=bins,
-                labels=labels if labels is not None else False,
-                duplicates="drop",
-            )
-        except ValueError as err:
-            if (
-                "Bin labels must be one fewer than the number of bin edges" in str(err)
-                or "duplicate" in str(err).lower()
-            ):
-                raise TransformationError(
-                    "Equal frequency binning produced duplicate quantile boundaries. "
-                    "Try using fewer bins or omitting custom labels."
-                ) from err
-            raise TransformationError(f"Equal frequency binning failed: {err}") from err
-        binned = _cat_to_object_series(cat_series, use_str=(labels is None))
+        min_val = non_null.min()
+        max_val = non_null.max()
+        if min_val == max_val:
+            val_label = labels[0] if labels is not None else f"[{min_val}]"
+            binned = pd.Series(val_label, index=series_numeric.index, dtype=object)
+            binned[series_numeric.isna()] = None
+        else:
+            try:
+                cat_series = pd.qcut(
+                    series_numeric,
+                    q=bins,
+                    labels=labels if labels is not None else False,
+                    duplicates="drop",
+                )
+            except ValueError as err:
+                if (
+                    "Bin labels must be one fewer than the number of bin edges" in str(err)
+                    or "duplicate" in str(err).lower()
+                ):
+                    raise TransformationError(
+                        "Equal frequency binning produced duplicate quantile boundaries. "
+                        "Try using fewer bins or omitting custom labels."
+                    ) from err
+                raise TransformationError(f"Equal frequency binning failed: {err}") from err
+            binned = _cat_to_object_series(cat_series, use_str=(labels is None))
     elif method_str == "custom":
         try:
             cat_series = pd.cut(
