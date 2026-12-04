@@ -113,6 +113,16 @@ class TestEqualWidthBinning:
 class TestEqualFrequencyBinning:
     """Test suite for sample quantile (equal-frequency) discretization."""
 
+    def test_equal_frequency_constant_column(self):
+        """Verify constant columns (min == max) are placed cleanly in a single bucket instead of wiping to null."""
+        df = pd.DataFrame({"constant": [10, 10, 10, float("nan")]})
+        result = bin_numeric(df, column="constant", method="equal_frequency", bins=4)
+
+        assert result["constant"].iloc[0] == "[10.0]"
+        assert result["constant"].iloc[1] == "[10.0]"
+        assert result["constant"].iloc[2] == "[10.0]"
+        assert pd.isna(result["constant"].iloc[3])
+
     def test_equal_frequency_basic_quantiles(self, sample_numeric_df: pd.DataFrame):
         """Verify equal frequency divides observations into quantiles with balanced counts."""
         result = bin_numeric(
