@@ -370,6 +370,18 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
         ),
         reusable=True,
     ),
+    OperationType.coalesceCols: TransformationSpec(
+        func="coalesce_cols",
+        label="Coalesce columns",
+        params_field="coalesce_cols_params",
+        missing_error="Coalesce columns parameters required",
+        build_args=lambda d: (
+            d["coalesce_cols_params"]["columns"],
+            d["coalesce_cols_params"]["output_column"],
+            d["coalesce_cols_params"].get("drop_source_columns", False),
+        ),
+        reusable=True,
+    ),
 }
 
 # Fail loudly at import if a new OperationType is added without a registry entry,

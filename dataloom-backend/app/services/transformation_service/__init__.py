@@ -8,6 +8,7 @@ and the registry resolves names against it (see ``registry.resolve_transformatio
 
 from app.services.transformation_service.cleaning import (
     cast_data_type,
+    coalesce_cols,
     fill_empty,
     standardize_case,
     standardize_dates,
@@ -80,6 +81,7 @@ __all__ = [
     "cast_data_type",
     "change_cell_value",
     "clip_numeric",
+    "coalesce_cols",
     "delete_column",
     "delete_row",
     "drop_duplicates",

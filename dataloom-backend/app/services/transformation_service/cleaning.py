@@ -524,3 +524,62 @@ def string_replace(df: pd.DataFrame, column: str, find_value: str, replace_value
     df = df.copy()
     df[column] = df[column].astype(str).str.replace(find_value, replace_value, regex=False)
     return df
+
+
+def coalesce_cols(
+    df: pd.DataFrame,
+    columns: list[str],
+    output_column: str,
+    drop_source_columns: bool = False,
+) -> pd.DataFrame:
+    """Coalesce multiple columns left-to-right, taking the first non-null value per row.
+
+    Args:
+        df: Source DataFrame.
+        columns: Ordered list of at least 2 column names to coalesce.
+        output_column: Destination column name.
+        drop_source_columns: If True, removes the source columns after coalescing.
+
+    Returns:
+        Transformed DataFrame containing the coalesced column.
+
+    Raises:
+        TransformationError: If fewer than 2 columns are given, any column is missing,
+            duplicate columns are passed, or output_column is blank/collides.
+    """
+    if not columns or len(columns) < 2:
+        raise TransformationError("At least 2 columns are required for coalesceCols.")
+
+    stripped_to_original = {col.strip(): col for col in df.columns}
+    resolved_cols: list[str] = []
+    for col in columns:
+        col_stripped = col.strip()
+        if col_stripped not in stripped_to_original:
+            raise TransformationError(f"Column '{col}' not found. Available columns: {list(df.columns)}")
+        orig = stripped_to_original[col_stripped]
+        if orig in resolved_cols:
+            raise TransformationError(f"Duplicate column '{orig}' in coalesceCols.")
+        resolved_cols.append(orig)
+
+    out_col_clean = output_column.strip() if output_column else ""
+    if not out_col_clean:
+        raise TransformationError("output_column must not be empty or whitespace only.")
+
+    if out_col_clean in stripped_to_original:
+        existing_orig = stripped_to_original[out_col_clean]
+        if not (drop_source_columns and existing_orig in resolved_cols):
+            raise TransformationError(
+                f"Output column '{out_col_clean}' already exists in DataFrame. Please specify a distinct output_column."
+            )
+
+    coalesced = df[resolved_cols[0]].copy()
+    for col in resolved_cols[1:]:
+        coalesced = coalesced.combine_first(df[col])
+
+    result_df = df.copy()
+    if drop_source_columns:
+        cols_to_drop = [c for c in resolved_cols if c != out_col_clean]
+        if cols_to_drop:
+            result_df = result_df.drop(columns=cols_to_drop)
+    result_df[out_col_clean] = coalesced
+    return result_df
