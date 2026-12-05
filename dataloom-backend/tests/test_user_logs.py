@@ -94,3 +94,37 @@ class TestLogsEndpoint:
 
         db.refresh(log)
         assert db.get(ProjectChangeLog, log.change_log_id).applied is True
+
+    def test_get_logs_orders_by_change_log_id_desc_when_timestamps_tie(self, client, db, test_user):
+        """Rows logged in the same batch share a timestamp and must still return newest-first."""
+        from datetime import UTC, datetime
+
+        from app.models import ProjectChangeLog
+
+        project = create_project(
+            db,
+            name="logs-order-project",
+            file_path="/tmp/test.csv",
+            description="",
+            owner_id=test_user.id,
+        )
+        shared_ts = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
+        operations = [("filter", {"step": 1}), ("sort", {"step": 2}), ("renameCol", {"step": 3})]
+        created_ids = []
+        for action_type, details in operations:
+            row = ProjectChangeLog(
+                project_id=project.project_id,
+                action_type=action_type,
+                action_details=details,
+                timestamp=shared_ts,
+            )
+            db.add(row)
+            db.flush()
+            created_ids.append(row.change_log_id)
+        db.commit()
+
+        response = client.get(f"/logs/{project.project_id}")
+        assert response.status_code == 200
+        data = response.json()
+        assert [entry["id"] for entry in data] == list(reversed(created_ids))
+        assert [entry["action_type"] for entry in data] == ["renameCol", "sort", "filter"]
