@@ -61,6 +61,7 @@ class OperationType(StrEnum):
     rankNumeric = "rankNumeric"
     coalesceCols = "coalesceCols"
     roundNumeric = "roundNumeric"
+    mapValues = "mapValues"
 
 
 class DropDup(StrEnum):
