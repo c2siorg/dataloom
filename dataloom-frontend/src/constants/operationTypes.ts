@@ -65,3 +65,5 @@ export const ENCODE_CATEGORICAL = "encodeCategorical";
 export const MATH_TRANSFORM = "mathTransform";
 /** Numeric binning and discretization operations */
 export const BIN_NUMERIC = "binNumeric";
+/** Round, floor, ceil, or truncate numeric column values */
+export const ROUND_NUMERIC = "roundNumeric";

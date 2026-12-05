@@ -370,6 +370,19 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
         ),
         reusable=True,
     ),
+    OperationType.roundNumeric: TransformationSpec(
+        func="round_numeric",
+        label="Round numeric values",
+        params_field="round_numeric_params",
+        missing_error="Round numeric parameters required",
+        build_args=lambda d: (
+            d["round_numeric_params"]["column"],
+            d["round_numeric_params"].get("mode", "round"),
+            d["round_numeric_params"].get("decimals", 0),
+            d["round_numeric_params"].get("output_column"),
+        ),
+        reusable=True,
+    ),
 }
 
 # Fail loudly at import if a new OperationType is added without a registry entry,

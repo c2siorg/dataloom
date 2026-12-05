@@ -32,6 +32,7 @@ from app.services.transformation_service.numeric import (
     encode_categorical,
     handle_outliers,
     math_transform,
+    round_numeric,
     scale_numeric,
 )
 from app.services.transformation_service.registry import (
@@ -96,6 +97,7 @@ __all__ = [
     "pivot_table",
     "rename_column",
     "resolve_transformation",
+    "round_numeric",
     "sample_rows",
     "scale_numeric",
     "standardize_case",

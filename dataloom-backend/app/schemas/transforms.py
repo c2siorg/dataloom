@@ -304,6 +304,24 @@ class BinNumericParams(BaseModel):
         return self
 
 
+class RoundingMode(StrEnum):
+    """Supported rounding modes for numeric columns."""
+
+    round = "round"
+    floor = "floor"
+    ceil = "ceil"
+    trunc = "trunc"
+
+
+class RoundNumericParams(BaseModel):
+    """Parameters for rounding, flooring, ceiling, or truncating a numeric column."""
+
+    column: str
+    mode: RoundingMode = RoundingMode.round
+    decimals: int = Field(default=0, ge=-6, le=12)
+    output_column: str | None = None
+
+
 class TrimWhitespaceParams(BaseModel):
     """Parameters for trimming whitespace from columns."""
 
@@ -456,6 +474,7 @@ class TransformationInput(BaseModel):
     encode_categorical_params: EncodeCategoricalParams | None = None
     math_transform_params: MathTransformParams | None = None
     bin_numeric_params: BinNumericParams | None = None
+    round_numeric_params: RoundNumericParams | None = None
 
 
 class BasicQueryResponse(BaseModel):
