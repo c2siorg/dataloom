@@ -21,10 +21,15 @@ def get_logs(
     db: Session = Depends(database.get_db),
     _project: models.Project = Depends(dependencies.get_project_or_404),
 ):
+    """Fetch a project's change logs, newest first.
+
+    Ordered by ``change_log_id`` rather than ``timestamp`` because rows
+    committed in the same batch (such as a pipeline Run) share one timestamp.
+    """
     logs = (
         db.query(models.ProjectChangeLog)
         .filter(models.ProjectChangeLog.project_id == project_id)
-        .order_by(models.ProjectChangeLog.timestamp.desc())
+        .order_by(models.ProjectChangeLog.change_log_id.desc())
         .all()
     )
 
