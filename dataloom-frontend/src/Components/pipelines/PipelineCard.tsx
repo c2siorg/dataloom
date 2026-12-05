@@ -1,12 +1,22 @@
 import { useState } from "react";
-import { LuTrash2 } from "react-icons/lu";
-import { checkPipeline, deletePipeline } from "../../api";
+import { LuCode2, LuFileJson, LuTrash2 } from "react-icons/lu";
+import { checkPipeline, deletePipeline, exportPipelineJson, exportPipelineScript } from "../../api";
 import type { Pipeline } from "../../api/pipelines";
 import { useActiveJob } from "../../context/ActiveJobContext";
 import { useToast } from "../../context/ToastContext";
+import { downloadBlob } from "../../utils/downloadBlob";
 import { getErrorMessage } from "../../utils/errorUtils";
 import Button from "../common/Button";
 import { stepFailureMessage, stepLabel, stepSummary } from "./pipelineStepText";
+
+const exportFilename = (name: string, ext: string): string => {
+  const slug =
+    name
+      .trim()
+      .replace(/[^A-Za-z0-9._-]+/g, "_")
+      .replace(/^[._-]+|[._-]+$/g, "") || "pipeline";
+  return `${slug}.${ext}`;
+};
 
 /**
  * One saved pipeline: its steps, plus apply / dry-run check / delete.
@@ -75,6 +85,30 @@ export function PipelineCard({
     await onDeleted();
   };
 
+  const handleExportScript = async () => {
+    setBusy(true);
+    try {
+      const blob = await exportPipelineScript(pipeline.id);
+      downloadBlob(blob, exportFilename(pipeline.name, "py"));
+    } catch (err) {
+      showToast(getErrorMessage(err, "Failed to export pandas script."), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExportJson = async () => {
+    setBusy(true);
+    try {
+      const blob = await exportPipelineJson(pipeline.id);
+      downloadBlob(blob, exportFilename(pipeline.name, "json"));
+    } catch (err) {
+      showToast(getErrorMessage(err, "Failed to export pipeline JSON."), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <li className="rounded-md border border-app-border p-3">
       <div className="flex items-baseline justify-between gap-2">
@@ -108,6 +142,18 @@ export function PipelineCard({
         </Button>
         <Button type="button" variant="secondary" onClick={handleCheck} disabled={projectBusy}>
           Check
+        </Button>
+        <Button type="button" variant="secondary" onClick={handleExportScript} disabled={busy}>
+          <span className="flex items-center gap-1">
+            <LuCode2 className="h-4 w-4" />
+            Export .py
+          </span>
+        </Button>
+        <Button type="button" variant="secondary" onClick={handleExportJson} disabled={busy}>
+          <span className="flex items-center gap-1">
+            <LuFileJson className="h-4 w-4" />
+            Export JSON
+          </span>
         </Button>
         <Button type="button" variant="danger" onClick={handleDelete} disabled={busy}>
           <span className="flex items-center gap-1">
