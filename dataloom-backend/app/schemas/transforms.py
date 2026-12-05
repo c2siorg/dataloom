@@ -5,7 +5,7 @@ import uuid
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, FiniteFloat, field_validator, model_validator
 
 from app.schemas.enums import AggFunc, DropDup, FillStrategy, FilterCondition, OperationType
 
@@ -445,6 +445,19 @@ class RoundNumericParams(BaseModel):
     output_column: str | None = None
 
 
+MappingValue = str | int | FiniteFloat | bool | None
+
+
+class MapValuesParams(BaseModel):
+    """Parameters for mapping discrete column values via a lookup dictionary."""
+
+    column: str
+    mapping: dict[str, MappingValue] = Field(min_length=1)
+    default_value: MappingValue = None
+    preserve_unmapped: bool = True
+    output_column: str | None = None
+
+
 class TrimWhitespaceParams(BaseModel):
     """Parameters for trimming whitespace from columns."""
 
@@ -691,6 +704,7 @@ class TransformationInput(BaseModel):
     rank_numeric_params: RankNumericParams | None = None
     coalesce_cols_params: CoalesceColsParams | None = None
     round_numeric_params: RoundNumericParams | None = None
+    map_values_params: MapValuesParams | None = None
 
 
 class BasicQueryResponse(BaseModel):

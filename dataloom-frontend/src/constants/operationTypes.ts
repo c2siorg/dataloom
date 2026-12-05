@@ -81,3 +81,5 @@ export const RANK_NUMERIC = "rankNumeric";
 export const COALESCE_COLS = "coalesceCols";
 /** Round, floor, ceil, or truncate numeric column values */
 export const ROUND_NUMERIC = "roundNumeric";
+/** Map discrete column values using a lookup dictionary */
+export const MAP_VALUES = "mapValues";
