@@ -319,6 +319,16 @@ class TextTransformParams(BaseModel):
     output_column: str | None = None
 
 
+class MapValuesParams(BaseModel):
+    """Parameters for mapping discrete column values via a lookup dictionary."""
+
+    column: str
+    mapping: dict[str, Any] = Field(min_length=1)
+    default_value: Any = None
+    preserve_unmapped: bool = True
+    output_column: str | None = None
+
+
 class TrimWhitespaceParams(BaseModel):
     """Parameters for trimming whitespace from columns."""
 
@@ -472,6 +482,7 @@ class TransformationInput(BaseModel):
     math_transform_params: MathTransformParams | None = None
     bin_numeric_params: BinNumericParams | None = None
     text_transform_params: TextTransformParams | None = None
+    map_values_params: MapValuesParams | None = None
 
 
 class BasicQueryResponse(BaseModel):

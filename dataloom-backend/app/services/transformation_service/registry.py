@@ -382,6 +382,20 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
         ),
         reusable=True,
     ),
+    OperationType.mapValues: TransformationSpec(
+        func="map_values",
+        label="Map column values",
+        params_field="map_values_params",
+        missing_error="Map values parameters required",
+        build_args=lambda d: (
+            d["map_values_params"]["column"],
+            d["map_values_params"]["mapping"],
+            d["map_values_params"].get("default_value"),
+            d["map_values_params"].get("preserve_unmapped", True),
+            d["map_values_params"].get("output_column"),
+        ),
+        reusable=True,
+    ),
 }
 
 # Fail loudly at import if a new OperationType is added without a registry entry,
