@@ -398,3 +398,13 @@ class TestBrokenInputs:
     def test_unsupported_extension_is_rejected(self, client):
         response = _upload(client, b"hello", "notes.txt")
         assert response.status_code == 400
+
+    def test_empty_json_array_is_400(self, client):
+        response = _upload(client, b"[]", "empty.json")
+        assert response.status_code == 400
+        assert "no columns" in response.json()["detail"].lower()
+
+    def test_empty_json_object_is_400(self, client):
+        response = _upload(client, b"{}", "empty_obj.json")
+        assert response.status_code == 400
+        assert "no columns" in response.json()["detail"].lower()

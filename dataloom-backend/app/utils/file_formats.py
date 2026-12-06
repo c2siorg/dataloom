@@ -205,7 +205,10 @@ def _read_json(path: Path) -> pd.DataFrame:
                 flat[key] = _scalarize(value)
         records.append(flat)
 
-    return pd.DataFrame(records)
+    df = pd.DataFrame(records)
+    if df.columns.empty:
+        raise ValueError("JSON file contains no columns or records.")
+    return df
 
 
 def _write_json(df: pd.DataFrame, path: Path, *_ignored) -> None:
