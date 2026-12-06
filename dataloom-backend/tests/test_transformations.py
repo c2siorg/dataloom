@@ -373,6 +373,10 @@ class TestAddColumn:
         with pytest.raises(TransformationError, match="already exists"):
             add_column(sample_df, 1, "name")
 
+    def test_add_column_whitespace_collision(self, sample_df):
+        with pytest.raises(TransformationError, match="already exists"):
+            add_column(sample_df, 0, " name ")
+
 
 class TestDeleteColumn:
     def test_delete_column(self, sample_df):
