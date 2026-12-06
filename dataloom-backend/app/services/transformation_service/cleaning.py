@@ -1,6 +1,7 @@
-"""Cleaning transforms: fill empty cells, casts, whitespace, text case, dates and string replace."""
+"""Cleaning transforms: fill empty cells, casts, whitespace, text case, dates, string replace, split and concat."""
 
 import math
+import numbers
 import re
 from collections.abc import Callable
 from datetime import date, datetime
@@ -11,8 +12,10 @@ from app.schemas import FillStrategy, TextTransformCase
 from app.services.transformation_service.common import (
     TransformationError,
     _cast_to_bool,
+    _has_stripped_column,
     _is_nullable_integer_dtype,
     _parse_bool,
+    _resolve_column,
 )
 from app.utils.pandas_helpers import parse_datetime_column
 
@@ -622,4 +625,197 @@ def text_transform(
 
     result_col.loc[mask] = transformed
     result_df[target_col] = result_col.where(mask, None)
+    return result_df
+
+
+def split_column(
+    df: pd.DataFrame,
+    column: str,
+    delimiter: str,
+    new_columns: list[str],
+    drop_source: bool = False,
+) -> pd.DataFrame:
+    """Split a text column on a literal delimiter into named output columns.
+
+    Uses ``Series.str.split(delimiter, n=len(new_columns) - 1, expand=True, regex=False)``
+    so regex metacharacters in ``delimiter`` match literally and the last output column
+    retains any remainder. Rows with fewer parts leave trailing output columns empty,
+    and an empty source cell leaves all output columns empty.
+
+    Args:
+        df: Source DataFrame.
+        column: Name of the text column to split.
+        delimiter: Non-empty literal delimiter string.
+        new_columns: 2 to 20 unique output column names that do not clash with existing columns.
+        drop_source: When True, replace the source column in place; otherwise insert
+            new columns immediately after the source column.
+
+    Returns:
+        Transformed DataFrame with the split columns inserted.
+
+    Raises:
+        TransformationError: If the source column is missing, is not a text column,
+            the delimiter is empty, or output column names are invalid/colliding.
+    """
+    column = _resolve_column(df, column)
+
+    if not isinstance(delimiter, str) or delimiter == "":
+        raise TransformationError("delimiter must not be empty")
+
+    if not new_columns or len(new_columns) < 2 or len(new_columns) > 20:
+        raise TransformationError("new_columns must contain between 2 and 20 column names")
+
+    cleaned_new_cols: list[str] = []
+    seen: set[str] = set()
+    for raw_name in new_columns:
+        name = raw_name.strip() if isinstance(raw_name, str) else ""
+        if not name:
+            raise TransformationError("Output column names must not be empty or whitespace")
+        if name in seen:
+            raise TransformationError(f"Duplicate output column name '{name}' in new_columns")
+        if _has_stripped_column(df, name):
+            raise TransformationError(f"Column '{name}' already exists. Please choose a different name.")
+        seen.add(name)
+        cleaned_new_cols.append(name)
+
+    series = df[column]
+    non_text_msg = f"Column '{column}' is not a text column. Use Cast Data Type to convert it to string first."
+    if (
+        pd.api.types.is_bool_dtype(series)
+        or pd.api.types.is_datetime64_any_dtype(series)
+        or pd.api.types.is_timedelta64_dtype(series)
+        or pd.api.types.is_integer_dtype(series)
+    ):
+        raise TransformationError(non_text_msg)
+
+    non_null = series.dropna()
+    if not non_null.empty and (pd.api.types.is_float_dtype(series) or not all(isinstance(v, str) for v in non_null)):
+        raise TransformationError(non_text_msg)
+
+    n_cols = len(cleaned_new_cols)
+    if non_null.empty:
+        split_df = pd.DataFrame(
+            {name: pd.Series([None] * len(df), index=df.index, dtype=object) for name in cleaned_new_cols},
+            index=df.index,
+        )
+    else:
+        cleaned_series = series.where(series != "", other=None)
+        raw_split = cleaned_series.str.split(delimiter, n=n_cols - 1, expand=True, regex=False)
+        for idx in range(n_cols):
+            if idx not in raw_split.columns:
+                raw_split[idx] = pd.Series([None] * len(df), index=df.index, dtype=object)
+        split_df = raw_split[list(range(n_cols))].rename(columns=dict(enumerate(cleaned_new_cols)))
+
+    col_pos = list(df.columns).index(column)
+    left_end = col_pos if drop_source else col_pos + 1
+    left = df.iloc[:, :left_end].copy()
+    right = df.iloc[:, col_pos + 1 :].copy()
+    return pd.concat([left, split_df, right], axis=1)
+
+
+def _series_to_concat_tokens(series: pd.Series) -> list[str | None]:
+    """Convert a Series of any supported dtype into per-row text tokens (or None for empty/null)."""
+    if pd.api.types.is_datetime64_any_dtype(series.dtype):
+        non_null = series.dropna()
+        if non_null.empty:
+            return [None] * len(series)
+        has_time = (
+            non_null.dt.hour.ne(0) | non_null.dt.minute.ne(0) | non_null.dt.second.ne(0) | non_null.dt.microsecond.ne(0)
+        ).any()
+        fmt = "%Y-%m-%d %H:%M:%S" if has_time else "%Y-%m-%d"
+        formatted = series.dt.strftime(fmt)
+        return [val if pd.notna(orig) else None for orig, val in zip(series, formatted, strict=True)]
+
+    tokens: list[str | None] = []
+    for val in series:
+        if pd.isna(val):
+            tokens.append(None)
+        elif isinstance(val, str):
+            tokens.append(None if val == "" else val)
+        elif pd.api.types.is_bool(val):
+            tokens.append(str(bool(val)))
+        elif isinstance(val, numbers.Integral):
+            tokens.append(str(int(val)))
+        elif isinstance(val, numbers.Real):
+            fval = float(val)
+            if math.isfinite(fval) and fval.is_integer():
+                tokens.append(str(int(fval)))
+            else:
+                tokens.append(str(fval))
+        else:
+            text = str(val)
+            tokens.append(None if text == "" else text)
+    return tokens
+
+
+def concat_columns(
+    df: pd.DataFrame,
+    columns: list[str],
+    separator: str,
+    new_column: str,
+    skip_nulls: bool = True,
+    drop_sources: bool = False,
+) -> pd.DataFrame:
+    """Concatenate two or more columns into a new column with a separator.
+
+    Each source column is converted to text before joining so mixed column types
+    work seamlessly, and whole-number floats are formatted without a trailing ``.0``.
+
+    Args:
+        df: Source DataFrame.
+        columns: 2 or more existing column names, joined in the given order.
+        separator: Separator string placed between values (may be empty).
+        new_column: Name for the destination column; must not already exist.
+        skip_nulls: When True, empty/null values and their separators are omitted
+            (all-empty rows remain empty). When False, any empty/null value yields
+            an empty result for that row.
+        drop_sources: When True, drop the source columns after building ``new_column``.
+
+    Returns:
+        Transformed DataFrame with ``new_column`` added.
+
+    Raises:
+        TransformationError: If fewer than 2 columns are given, columns are missing
+            or duplicated, or ``new_column`` is blank or collides with an existing column.
+    """
+    if not columns or len(columns) < 2:
+        raise TransformationError("At least 2 columns are required for concatenation")
+
+    if not isinstance(separator, str):
+        raise TransformationError("separator must be a string")
+
+    new_col_clean = new_column.strip() if isinstance(new_column, str) else ""
+    if not new_col_clean:
+        raise TransformationError("new_column must not be empty or whitespace")
+
+    resolved_columns: list[str] = []
+    seen_resolved: set[str] = set()
+    for col in columns:
+        if not isinstance(col, str) or not col.strip():
+            raise TransformationError("Source column names must not be empty or whitespace")
+        resolved = _resolve_column(df, col)
+        if resolved in seen_resolved:
+            raise TransformationError(f"Duplicate column '{col}' in columns")
+        seen_resolved.add(resolved)
+        resolved_columns.append(resolved)
+
+    if _has_stripped_column(df, new_col_clean):
+        raise TransformationError(f"Column '{new_col_clean}' already exists. Please choose a different name.")
+
+    per_col_tokens = [_series_to_concat_tokens(df[col]) for col in resolved_columns]
+
+    joined_values: list[str | None] = []
+    for row_parts in zip(*per_col_tokens, strict=True):
+        if skip_nulls:
+            present = [part for part in row_parts if part is not None]
+            joined_values.append(separator.join(present) if present else None)
+        elif any(part is None for part in row_parts):
+            joined_values.append(None)
+        else:
+            joined_values.append(separator.join(part for part in row_parts if part is not None))
+
+    result_df = df.copy()
+    result_df[new_col_clean] = pd.Series(joined_values, index=df.index, dtype=object)
+    if drop_sources:
+        result_df = result_df.drop(columns=resolved_columns)
     return result_df

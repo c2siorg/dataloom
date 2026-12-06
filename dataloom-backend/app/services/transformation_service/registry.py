@@ -382,6 +382,33 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
         ),
         reusable=True,
     ),
+    OperationType.splitCol: TransformationSpec(
+        func="split_column",
+        label="Split column",
+        params_field="split_col_params",
+        missing_error="Split column parameters required",
+        build_args=lambda d: (
+            d["split_col_params"]["column"],
+            d["split_col_params"]["delimiter"],
+            d["split_col_params"]["new_columns"],
+            d["split_col_params"].get("drop_source", False),
+        ),
+        reusable=True,
+    ),
+    OperationType.concatCols: TransformationSpec(
+        func="concat_columns",
+        label="Concatenate columns",
+        params_field="concat_cols_params",
+        missing_error="Concatenate columns parameters required",
+        build_args=lambda d: (
+            d["concat_cols_params"]["columns"],
+            d["concat_cols_params"].get("separator", ""),
+            d["concat_cols_params"]["new_column"],
+            d["concat_cols_params"].get("skip_nulls", True),
+            d["concat_cols_params"].get("drop_sources", False),
+        ),
+        reusable=True,
+    ),
 }
 
 # Fail loudly at import if a new OperationType is added without a registry entry,
