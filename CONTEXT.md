@@ -27,14 +27,17 @@ _Avoid_: Params, payload, args
 
 **Change Log**:
 A Project's ordered record of every Transformation applied to it. It is the source
-of truth for save and Checkpoint replay — the data file is derived from it. Undo
-does not replay it: undo restores a Snapshot, and replays the Change Log only for
-an Undo Step whose Snapshot is gone.
+of truth for what was done to the data — History, Reports and Pipelines read it.
+Neither Undo nor Revert replays it when they can avoid it: Undo restores a Snapshot
+and Revert restores a Checkpoint's Snapshot, and each replays the Change Log only
+when that Snapshot is gone.
 _Avoid_: History (that is the UI's name for the panel), audit log
 
 **Checkpoint**:
 A save point marking the set of Transformations applied to a Project up to a moment.
-_Avoid_: Snapshot (that is an undo file, below), version, commit
+It keeps a Snapshot of the data as it was saved, so a Revert restores exactly that
+data; a Checkpoint without one is rebuilt by replaying the Change Log.
+_Avoid_: Snapshot (that is the file a Checkpoint keeps, below), version, commit
 
 **Undo Step**:
 One user action's worth of unsaved work — a Transformation, a whole Run, or a file
@@ -45,9 +48,10 @@ _Avoid_: Action, history entry, undo item
 
 **Snapshot**:
 A byte copy of a Project's data file, taken before an Undo Step (so Undo can restore
-it) and when the step is undone (so Redo can). Internal only and never shown to a
-User. Unlike a Checkpoint it marks no Transformations and does not outlive the
-unsaved work it belongs to.
+it), when the step is undone (so Redo can), and when a Checkpoint is saved (so Revert
+can). Internal only and never shown to a User. Unlike a Checkpoint it marks no
+Transformations. An undo Snapshot does not outlive the unsaved work it belongs to; a
+Checkpoint's Snapshot lives as long as the Checkpoint, up to a per-Project limit.
 _Avoid_: Backup, checkpoint, version
 
 ### Inspection

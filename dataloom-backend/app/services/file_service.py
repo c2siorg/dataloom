@@ -254,8 +254,36 @@ def unlink_snapshots(snapshot_paths: Iterable[str]) -> None:
             logger.exception("Failed to delete snapshot: %s", snapshot_path)
 
 
+def take_checkpoint_snapshot(project_id: uuid.UUID, working_path: str) -> str:
+    """Copy a project's working copy into a new checkpoint snapshot file.
+
+    A save does not rewrite the working copy, so its bytes are exactly the data
+    the checkpoint saves. The copy lives under
+    ``{upload_dir}/snapshots/{project_id}/checkpoints/``, inside the directory
+    :func:`delete_project_snapshots` removes, and keeps the working copy's
+    extension so it parses in the same format.
+
+    Args:
+        project_id: The project being saved.
+        working_path: Path to the project's working copy.
+
+    Returns:
+        Path to the new checkpoint snapshot file.
+    """
+    snapshot_dir = resolve_upload_path(f"snapshots/{project_id}/checkpoints")
+    snapshot_dir.mkdir(parents=True, exist_ok=True)
+    snapshot_path = resolve_upload_path(
+        f"snapshots/{project_id}/checkpoints/{uuid.uuid4().hex}{Path(working_path).suffix}"
+    )
+    shutil.copyfile(working_path, snapshot_path)
+    df_cache.alias(working_path, snapshot_path)
+    return str(snapshot_path)
+
+
 def delete_project_snapshots(project_id: uuid.UUID) -> None:
     """Delete a project's whole snapshot directory, for project and account deletion.
+
+    This covers both undo snapshots and checkpoint snapshots.
 
     Args:
         project_id: The deleted project.
@@ -263,7 +291,7 @@ def delete_project_snapshots(project_id: uuid.UUID) -> None:
     snapshot_dir = _snapshot_dir(project_id)
     if not snapshot_dir.is_dir():
         return
-    for snapshot_path in snapshot_dir.iterdir():
+    for snapshot_path in snapshot_dir.rglob("*"):
         df_cache.invalidate(snapshot_path)
     try:
         shutil.rmtree(snapshot_dir)

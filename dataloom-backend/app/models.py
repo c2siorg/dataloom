@@ -234,6 +234,12 @@ class Checkpoint(SQLModel, table=True):
         default=None,
         sa_column=Column(sa.Integer, sa.ForeignKey("user_logs.change_log_id"), nullable=True),
     )
+    # A byte copy of the working copy taken when the checkpoint was saved.
+    # Revert and compare read it instead of replaying the log, so they return
+    # exactly the data that was saved. NULL for checkpoints saved before this
+    # column existed, or whose copy was dropped by ``checkpoint_snapshot_limit``;
+    # those still restore by replaying the log up to ``log_position``.
+    snapshot_path: str | None = Field(default=None, sa_column=Column(sa.String, nullable=True))
 
     project: Project | None = Relationship(back_populates="checkpoints")
 
