@@ -96,6 +96,18 @@ def _coerce_custom_fill_value(value, column: pd.Series, column_name: str, *, coe
                 pass
         raise TransformationError(f"Cannot fill datetime column '{column_name}' with {value!r}. Expected a date value.")
 
+    if pd.api.types.is_timedelta64_dtype(dtype):
+        if isinstance(value, pd.Timedelta):
+            return value
+        if isinstance(value, str):
+            try:
+                return pd.to_timedelta(value)
+            except (ValueError, TypeError, OverflowError):
+                pass
+        raise TransformationError(
+            f"Cannot fill timedelta column '{column_name}' with {value!r}. Expected a duration value."
+        )
+
     if pd.api.types.is_numeric_dtype(dtype):
         if isinstance(value, bool):
             raise TransformationError(f"Cannot fill numeric column '{column_name}' with a boolean value.")
