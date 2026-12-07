@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { CornerDownLeft } from "lucide-react";
+import PasswordVisibilityToggle from "../Components/auth/PasswordVisibilityToggle";
 import AuthLayout from "../Components/auth/AuthLayout";
 import DataLoomLogo from "../Components/common/DataLoomLogo";
 import { useAuth } from "../context/AuthContext";
@@ -90,13 +91,10 @@ export default function SignInPage() {
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
               />
-              <button
-                type="button"
-                onClick={() => setShowPassword((visible) => !visible)}
-                className="absolute inset-y-0 right-0 flex items-center pr-3 text-xs font-medium tracking-wide text-gray-400 transition-colors hover:text-gray-600"
-              >
-                {showPassword ? "Hide" : "Show"}
-              </button>
+              <PasswordVisibilityToggle
+                showPassword={showPassword}
+                onToggle={() => setShowPassword((visible) => !visible)}
+              />
             </div>
             <div className="mt-2 flex justify-end">
               <Link
