@@ -33,6 +33,8 @@ class UploadLimitsResponse(BaseModel):
     """Upload limits the server enforces, so the client can check a file before sending it."""
 
     max_upload_size_bytes: int
+    max_dataset_cells: int
+    max_uncompressed_upload_bytes: int
 
 
 class DtypeClash(BaseModel):

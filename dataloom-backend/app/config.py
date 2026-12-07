@@ -6,7 +6,7 @@ Provides a cached get_settings() function for efficient access throughout the ap
 
 from functools import lru_cache
 
-from pydantic import NonNegativeInt
+from pydantic import NonNegativeInt, PositiveInt
 from pydantic_settings import BaseSettings
 
 
@@ -32,6 +32,11 @@ class Settings(BaseSettings):
         df_cache_enabled: Whether parsed DataFrames are cached in-process.
         df_cache_max_bytes: Maximum total resident size of cached DataFrames.
         df_cache_max_entries: Maximum number of cached DataFrames.
+        max_dataset_cells: Maximum cells (rows x columns) an uploaded file may
+            parse to. Unset means one cell per byte of ``max_upload_size_bytes``,
+            which no plain-text upload under that cap can exceed.
+        max_uncompressed_upload_bytes: Maximum size a compressed upload (Parquet,
+            XLSX) may decompress to. Unset means 20x ``max_upload_size_bytes``.
         undo_snapshot_limit: Maximum number of pre-change snapshots kept per
             project for undo. Older steps fall back to replaying the change log;
             0 turns snapshots off entirely (redo still works).
@@ -43,6 +48,8 @@ class Settings(BaseSettings):
     database_url: str
     upload_dir: str = "uploads"
     max_upload_size_bytes: int = 10_485_760  # 10 MB
+    max_dataset_cells: PositiveInt | None = None
+    max_uncompressed_upload_bytes: PositiveInt | None = None
     allowed_extensions: list[str] = [".csv", ".tsv", ".json", ".xls", ".xlsx", ".parquet"]
     # http://localhost:3201 covers Vite's own fallback when 3200 is already
     # bound (e.g. a second `npm run dev`); the frontend also pins strictPort
