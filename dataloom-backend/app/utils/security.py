@@ -166,67 +166,10 @@ def _is_bare_column_name(col: str) -> bool:
 # or label use, and caps the damage at ~100 KB per cell.
 _MAX_REPEATED_STRING_CHARS = 100_000
 
-# Sentinel returned by _fold_constant_int when a constant folds past the
+# Sentinel returned by _constant_int when a constant folds past the
 # repetition cap: anything above the cap is equivalent for the bound check,
 # and folding must never build the value it exists to reject.
 _HUGE_CONSTANT = _MAX_REPEATED_STRING_CHARS + 1
-
-
-def _fold_constant_int(node: ast.AST) -> int | None:
-    """Fold a pure constant-integer expression, or None if not constant.
-
-    Covers int literals (bools excluded: ``True`` is not a repeat count),
-    unary ``+``/``-``, and ``+``/``-``/``*``/``**``/``//``/``%`` over folded
-    ints. A fold that would pass the repetition cap returns the
-    ``_HUGE_CONSTANT`` sentinel instead of the real value, so folding can
-    never build the value it exists to reject — and any operation on a
-    sentinel stays a sentinel, so a huge value can never be folded down to
-    a small one (``10 ** 9 - 1`` must still read as huge). A negative power
-    yields a float (or raises for ``0 ** -1``), never an integer repeat
-    count, so it returns None, and a zero divisor does the same.
-    """
-    if isinstance(node, ast.Constant) and isinstance(node.value, int) and not isinstance(node.value, bool):
-        return node.value if abs(node.value) <= _MAX_REPEATED_STRING_CHARS else _HUGE_CONSTANT
-    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
-        value = _fold_constant_int(node.operand)
-        if value is None or value == _HUGE_CONSTANT:
-            return value
-        return -value if isinstance(node.op, ast.USub) else value
-    if isinstance(node, ast.BinOp):
-        left = _fold_constant_int(node.left)
-        right = _fold_constant_int(node.right)
-        if left is None or right is None:
-            return None
-        if left == _HUGE_CONSTANT or right == _HUGE_CONSTANT:
-            # ``x ** 0`` is 1 whatever x is; every other op on a huge
-            # operand stays huge.
-            if isinstance(node.op, ast.Pow) and right == 0:
-                return 1
-            return _HUGE_CONSTANT
-        if isinstance(node.op, ast.Add):
-            total = left + right
-        elif isinstance(node.op, ast.Sub):
-            total = left - right
-        elif isinstance(node.op, ast.Mult):
-            total = left * right
-        elif isinstance(node.op, ast.Pow):
-            if right < 0:
-                return None
-            if right > 17 and abs(left) > 1:
-                return _HUGE_CONSTANT
-            total = left**right
-        elif isinstance(node.op, ast.FloorDiv):
-            if right == 0:
-                return None
-            total = left // right
-        elif isinstance(node.op, ast.Mod):
-            if right == 0:
-                return None
-            total = left % right
-        else:
-            return None
-        return total if abs(total) <= _MAX_REPEATED_STRING_CHARS else _HUGE_CONSTANT
-    return None
 
 
 def _string_length_bound(node: ast.AST) -> int | None:
@@ -248,12 +191,14 @@ def _string_length_bound(node: ast.AST) -> int | None:
                 string_bound = _string_length_bound(string_node)
                 if string_bound is None:
                     continue
-                count = _fold_constant_int(count_node)
-                if count is None:
+                count = _constant_int(count_node)
+                if count is _TOO_BIG:
+                    return _HUGE_CONSTANT
+                if count is None or count is _RAISES or isinstance(count, bool) or not isinstance(count, int):
                     return None
                 if count <= 0:
                     return 0
-                if string_bound > _MAX_REPEATED_STRING_CHARS or count == _HUGE_CONSTANT:
+                if string_bound > _MAX_REPEATED_STRING_CHARS or count > _MAX_REPEATED_STRING_CHARS:
                     return _HUGE_CONSTANT
                 return string_bound * count
             return None
@@ -308,6 +253,19 @@ def _normalize_string_literal(literal: str) -> str:
     return f'"{body}"'
 
 
+def _matches_column_at(expression: str, index: int, col: str) -> bool:
+    """Return True if ``col`` appears at ``index``, respecting identifier boundaries."""
+    if not expression.startswith(col, index):
+        return False
+    if col.isidentifier():
+        if index > 0 and (expression[index - 1].isalnum() or expression[index - 1] == "_"):
+            return False
+        end = index + len(col)
+        if end < len(expression) and (expression[end].isalnum() or expression[end] == "_"):
+            return False
+    return True
+
+
 def _substitute_column_names(expression: str, quoted_cols: list[str]) -> tuple[str, dict[str, str]]:
     """Replace non-identifier column names with placeholder identifiers.
 
@@ -325,7 +283,8 @@ def _substitute_column_names(expression: str, quoted_cols: list[str]) -> tuple[s
         The rewritten expression, and a placeholder-to-backticked-name mapping.
 
     Raises:
-        HTTPException: If a string literal cannot be normalized.
+        HTTPException: If a string literal cannot be normalized, or a column
+            name contains a backtick.
     """
     placeholder_by_col: dict[str, str] = {}
     placeholders: dict[str, str] = {}
@@ -333,7 +292,12 @@ def _substitute_column_names(expression: str, quoted_cols: list[str]) -> tuple[s
     i = 0
     while i < len(expression):
         for col in quoted_cols:
-            if expression.startswith(col, i):
+            if _matches_column_at(expression, i, col):
+                if "`" in col:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Column names containing backticks are not supported in formulas",
+                    )
                 placeholder = placeholder_by_col.get(col)
                 if placeholder is None:
                     placeholder = f"{_FORMULA_PLACEHOLDER_PREFIX}{len(placeholder_by_col)}"
@@ -745,11 +709,7 @@ def prepare_formula_expression(expression: str, columns: list[str]) -> str:
     _validate_power_bounds(tree)
     _validate_string_repetition(tree)
 
-    # Longest placeholder first: "_dataloom_col_1" is a prefix of "_dataloom_col_10".
-    executable = sanitized
-    for placeholder in sorted(placeholders, key=len, reverse=True):
-        executable = executable.replace(placeholder, placeholders[placeholder])
-    return executable
+    return _swap_placeholders_outside_literals(sanitized, placeholders)
 
 
 # Node types an advanced-query expression may contain: comparisons, boolean
@@ -821,6 +781,11 @@ def _substitute_query_column_names(
 
     def placeholder_for(name: str) -> str:
         nonlocal counter
+        if "`" in name:
+            raise HTTPException(
+                status_code=400,
+                detail="Column names containing backticks are not supported in queries",
+            )
         placeholder = placeholder_by_col.get(name)
         if placeholder is None:
             while True:
@@ -845,7 +810,7 @@ def _substitute_query_column_names(
             i = end + 1
             continue
         for col in quoted_cols:
-            if expression.startswith(col, i):
+            if _matches_column_at(expression, i, col):
                 parts.append(placeholder_for(col))
                 i += len(col)
                 break

@@ -178,7 +178,11 @@ def update_user_email(db: Session, user: models.User, new_email: str) -> models.
 
     user.email = new_email
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise ValueError("An account with this email already exists") from None
     db.refresh(user)
 
     logger.info("Updated email for user: %s", user.id)
@@ -229,6 +233,17 @@ def delete_user_account(db: Session, user: models.User, password: str) -> None:
     ]
 
     try:
+        pipeline_ids = [
+            row[0] for row in db.query(models.Pipeline.id).filter(models.Pipeline.owner_id == user.id).all()
+        ]
+        if pipeline_ids:
+            db.query(models.PipelineStep).filter(models.PipelineStep.pipeline_id.in_(pipeline_ids)).delete(
+                synchronize_session=False
+            )
+            db.query(models.Pipeline).filter(models.Pipeline.id.in_(pipeline_ids)).delete(synchronize_session=False)
+        db.query(models.PasswordResetToken).filter(models.PasswordResetToken.user_id == user.id).delete(
+            synchronize_session=False
+        )
         # Checkpoints go before the log. A checkpoint's position points at a log
         # row, and the foreign key rejects deleting that row while the
         # checkpoint still references it.

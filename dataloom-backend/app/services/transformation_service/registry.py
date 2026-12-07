@@ -424,6 +424,12 @@ def operation_summary(action_type: str, action_details: dict, max_length: int = 
         return ""
 
     params = action_details.get(spec.params_field) or action_details.get("col_params")
+    if params is None and action_type == OperationType.mergeDataset:
+        params = {
+            k: v
+            for k, v in action_details.items()
+            if k in {"target_project_name", "how", "left_on", "right_on", "result_rows"}
+        }
     if not isinstance(params, dict) or not params:
         return ""
 

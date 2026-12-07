@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { getProjectDetails, type CellValue, type TransformationInput } from "../api";
+import { getErrorMessage } from "../utils/errorUtils";
 import { clampPageSize, DEFAULT_PAGE_SIZE } from "../utils/pagination";
 
 export type { CellValue };
@@ -159,7 +160,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!projectId || columns.length === 0) return;
     const currentOrder = columnOrders[projectId];
-    if (!currentOrder || currentOrder.length === 0) {
+    if (!currentOrder || currentOrder.length !== columns.length) {
       setColumnOrders((prev) => ({
         ...prev,
         [projectId]: columns.map((_, index) => index),
@@ -224,8 +225,9 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       } catch (err) {
         if (!isCurrentRequest()) return;
 
-        const apiError = err as { response?: { data?: { detail?: string } }; message?: string };
-        setError(apiError.response?.data?.detail || apiError.message || null);
+        const apiMessage = (err as { message?: string })?.message || "";
+        const detail = getErrorMessage(err, apiMessage);
+        setError(detail || null);
       } finally {
         if (isCurrentRequest()) setLoading(false);
       }
@@ -264,6 +266,16 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       selectedProjectIdRef.current = id;
       refreshSequenceRef.current += 1;
       setLoading(false);
+      setColumns([]);
+      setRows([]);
+      setDtypes({});
+      setTotalRows(0);
+      setTotalPages(0);
+      setPage(1);
+      setError(null);
+      setPreviewSnapshot(null);
+      setPendingTransform(null);
+      setIsPreviewMode(false);
     }
     setProjectId(id);
     setProjectName(name || "");

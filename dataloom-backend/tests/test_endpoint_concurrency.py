@@ -32,7 +32,7 @@ from httpx import ASGITransport, AsyncClient
 from app import models, schemas
 from app.api import dependencies, endpoints
 from app.api.dependencies import get_project_or_404, load_project_df
-from app.api.endpoints import pipelines, project_files, projects, transformations
+from app.api.endpoints import merges, pipelines, project_files, projects, transformations
 from app.main import app
 from app.utils import project_locks
 from app.utils.project_locks import project_read_lock, project_write_lock
@@ -592,3 +592,119 @@ def test_concurrent_pipeline_applies_do_not_lose_updates(monkeypatch):
         second.result(timeout=5)
 
     assert state["current"]["value"].tolist() == [2]
+
+
+def test_execute_project_merge_waits_for_target_writer(tmp_path, monkeypatch):
+    """execute_project_merge must hold the target project's read lock during commit."""
+    source_path = tmp_path / "source.csv"
+    target_path = tmp_path / "target.csv"
+    source_path.write_text("id,left_val\n1,a\n")
+    target_path.write_text("id,right_val\n1,stale\n")
+
+    owner_id = uuid.uuid4()
+    source_project = models.Project(
+        project_id=uuid.uuid4(),
+        name="source",
+        file_path=str(source_path),
+        owner_id=owner_id,
+    )
+    target_project = models.Project(
+        project_id=uuid.uuid4(),
+        name="target",
+        file_path=str(target_path),
+        owner_id=owner_id,
+    )
+
+    write_started = threading.Event()
+    allow_finish = threading.Event()
+    merged_frames: list[pd.DataFrame] = []
+
+    def _target_writer():
+        with project_write_lock(target_project.project_id):
+            target_path.write_text("")
+            write_started.set()
+            assert allow_finish.wait(timeout=5)
+            target_path.write_text("id,right_val\n1,fresh\n")
+
+    class _DummyFile:
+        id = uuid.uuid4()
+
+    monkeypatch.setattr(merges, "fetch_owned_project", lambda *args, **kwargs: target_project)
+    monkeypatch.setattr(merges, "ensure_no_active_exclusive_job", lambda *args, **kwargs: None)
+    monkeypatch.setattr(merges, "resolve_upload_path", lambda name: tmp_path / name)
+    monkeypatch.setattr(merges, "create_project_file", lambda *args, **kwargs: _DummyFile())
+    monkeypatch.setattr(
+        merges,
+        "commit_undoable_change",
+        lambda _db, _project, df, _entries: merged_frames.append(df.copy()),
+    )
+
+    req = schemas.MergeExecuteRequest(
+        target_project_id=target_project.project_id,
+        left_on=["id"],
+        right_on=["id"],
+    )
+    user = models.User(id=owner_id, email="u@example.com", hashed_password="x")
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        writer = executor.submit(_target_writer)
+        assert write_started.wait(timeout=5)
+        merge_future = executor.submit(
+            merges.execute_project_merge,
+            source_project.project_id,
+            req,
+            False,
+            1,
+            50,
+            source_project,
+            object(),
+            user,
+        )
+        time.sleep(0.05)
+        assert not merge_future.done()
+        allow_finish.set()
+        writer.result(timeout=5)
+        merge_future.result(timeout=5)
+
+    assert len(merged_frames) == 1
+    assert merged_frames[0]["right_val"].tolist() == ["fresh"]
+
+
+def test_concurrent_bidirectional_project_merges_do_not_deadlock(tmp_path, monkeypatch):
+    """Opposite-direction merges (A<-B and B<-A) acquire locks in UUID order without deadlocking."""
+    id_a, id_b = sorted([uuid.uuid4(), uuid.uuid4()])
+    path_a = tmp_path / "a.csv"
+    path_b = tmp_path / "b.csv"
+    path_a.write_text("id,val_a\n1,a\n")
+    path_b.write_text("id,val_b\n1,b\n")
+
+    owner_id = uuid.uuid4()
+    proj_a = models.Project(project_id=id_a, name="a", file_path=str(path_a), owner_id=owner_id)
+    proj_b = models.Project(project_id=id_b, name="b", file_path=str(path_b), owner_id=owner_id)
+
+    barrier = threading.Barrier(2, timeout=2)
+
+    class _DummyFile:
+        id = uuid.uuid4()
+
+    monkeypatch.setattr(merges, "fetch_owned_project", lambda _db, pid, _u: proj_b if pid == id_b else proj_a)
+    monkeypatch.setattr(merges, "ensure_no_active_exclusive_job", lambda *args, **kwargs: None)
+    monkeypatch.setattr(merges, "resolve_upload_path", lambda name: tmp_path / name)
+    monkeypatch.setattr(merges, "create_project_file", lambda *args, **kwargs: _DummyFile())
+    monkeypatch.setattr(merges, "commit_undoable_change", lambda *args, **kwargs: None)
+
+    user = models.User(id=owner_id, email="u@example.com", hashed_password="x")
+
+    def _merge(src, tgt):
+        barrier.wait()
+        req = schemas.MergeExecuteRequest(target_project_id=tgt.project_id, left_on=["id"], right_on=["id"])
+        return merges.execute_project_merge(src.project_id, req, False, 1, 50, src, object(), user)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        f1 = executor.submit(_merge, proj_a, proj_b)
+        f2 = executor.submit(_merge, proj_b, proj_a)
+        res1 = f1.result(timeout=5)
+        res2 = f2.result(timeout=5)
+
+    assert len(res1["rows"]) == 1
+    assert len(res2["rows"]) == 1
