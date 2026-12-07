@@ -235,7 +235,11 @@ class TestUploadLimitsEndpoint:
         response = client.get("/projects/upload-limits")
 
         assert response.status_code == 200
-        assert response.json() == {"max_upload_size_bytes": LIMIT}
+        assert response.json() == {
+            "max_upload_size_bytes": LIMIT,
+            "max_dataset_cells": LIMIT,
+            "max_uncompressed_upload_bytes": LIMIT * 20,
+        }
 
     def test_requires_auth(self, anon_client):
         assert anon_client.get("/projects/upload-limits").status_code == 401

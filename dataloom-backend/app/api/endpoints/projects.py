@@ -54,6 +54,7 @@ from app.services.project_service import (
     search_projects,
     update_project,
 )
+from app.utils.dataset_limits import max_dataset_cells, max_uncompressed_upload_bytes, read_uploaded_table
 from app.utils.file_formats import (
     SPREADSHEET_EXPORT_EXTENSIONS,
     TableWriteOptions,
@@ -102,10 +103,12 @@ async def upload_project(
 
     original_path, copy_path = await run_in_threadpool(store_upload, file)
     try:
-        df = await run_in_threadpool(read_table_safe, original_path)
+        df = await run_in_threadpool(read_uploaded_table, original_path)
     except HTTPException as e:
-        # The just-uploaded file could not be parsed — that's a bad client file,
-        # not a server fault. Discard the orphaned files and report a clean 400.
+        # The just-uploaded file could not be parsed, or holds more data than
+        # the limits allow (413). Either way it is a bad client file, not a
+        # server fault: discard the orphaned files, and report a parser crash
+        # as a clean 400.
         delete_project_files(str(copy_path))
         if e.status_code >= 500:
             ext = Path(file.filename or "").suffix.lower()
@@ -128,7 +131,11 @@ async def upload_project(
 @router.get("/upload-limits", response_model=schemas.UploadLimitsResponse)
 def get_upload_limits(current_user: models.User = Depends(get_current_user)):
     """Return the upload limits the server enforces."""
-    return {"max_upload_size_bytes": get_settings().max_upload_size_bytes}
+    return {
+        "max_upload_size_bytes": get_settings().max_upload_size_bytes,
+        "max_dataset_cells": max_dataset_cells(),
+        "max_uncompressed_upload_bytes": max_uncompressed_upload_bytes(),
+    }
 
 
 @router.get("", response_model=list[schemas.LastResponse])
