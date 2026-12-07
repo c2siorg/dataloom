@@ -1003,6 +1003,20 @@ class TestFillEmpty:
         result = fill_empty(df, fill_value="2 days", column_index=0, strategy="custom")
         assert result["dur"].tolist() == list(pd.to_timedelta(["1 days", "2 days", "3 days"]))
 
+    def test_fill_custom_timedelta_column_rejects_non_duration(self):
+        # A timedelta column fell through to the passthrough: a text value
+        # silently rewrote it as object dtype holding a mix of Timedelta
+        # and plain strings, and a number was stored as-is — the same
+        # silent corruption the datetime and numeric branches already
+        # reject. Only real durations (Timedelta, parseable strings) fill.
+        df = pd.DataFrame({"dur": pd.to_timedelta(["1 days", None, "3 days"])})
+        with pytest.raises(TransformationError, match="Cannot fill timedelta column"):
+            fill_empty(df, fill_value="abc", column_index=0, strategy="custom")
+        with pytest.raises(TransformationError, match="Cannot fill timedelta column"):
+            fill_empty(df, fill_value=5, column_index=0, strategy="custom")
+        result = fill_empty(df, fill_value=pd.Timedelta("2 days"), column_index=0, strategy="custom")
+        assert result["dur"].tolist() == list(pd.to_timedelta(["1 days", "2 days", "3 days"]))
+
     def test_fill_mode_timedelta_column_still_works(self):
         # Mode on a timedelta column fills a real Timedelta and must keep
         # working, like mode on a datetime column.
