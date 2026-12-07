@@ -30,11 +30,11 @@ from app.services.file_service import store_added_file
 from app.services.job_service import ensure_no_active_exclusive_job
 from app.services.merge_service import MergeError, analyze_merge, merge_dataframes
 from app.services.project_service import commit_undoable_change, create_project_file
+from app.utils.dataset_limits import DatasetTooLarge, read_uploaded_table
 from app.utils.logging import get_logger
 from app.utils.pandas_helpers import (
     dataframe_to_response,
     paginate_dataframe,
-    read_table_safe,
     save_table_safe,
 )
 from app.utils.project_locks import project_write_lock
@@ -66,7 +66,9 @@ def _read_upload_df(file: UploadFile):
         shutil.copyfileobj(file.file, tmp)
         tmp_path = Path(tmp.name)
     try:
-        return read_table_safe(tmp_path, use_cache=False)
+        return read_uploaded_table(tmp_path, use_cache=False)
+    except DatasetTooLarge:
+        raise
     except HTTPException as e:
         raise HTTPException(status_code=400, detail=f"Could not parse uploaded {suffix} file: {e.detail}") from e
     except Exception as e:
