@@ -940,6 +940,43 @@ def test_transform_fill_mean_on_timedelta_column_returns_400(client, tmp_path):
     assert [row[0] for row in rows] == ["P2D", None, "P3D"]
 
 
+def test_transform_text_transform_on_timedelta_column_returns_400(client, tmp_path):
+    """textTransform on a timedelta column must not silently rewrite the
+    durations as strings: a Parquet duration column, run through
+    alphanumeric_only, came back HTTP 200 with '1 days' as '1 days
+    000000' and the column flipped to object dtype. The bool, numeric
+    and datetime guards already reject non-text columns; timedelta was
+    the hole. The refused transform leaves the project untouched."""
+    import io
+
+    import pandas as pd
+
+    buf = io.BytesIO()
+    pd.DataFrame({"dur": pd.to_timedelta(["1 days", "2 days 03:00:00"]), "v": [1, 2]}).to_parquet(buf, index=False)
+    buf.seek(0)
+    upload = client.post(
+        "/projects/upload",
+        files={"file": ("spans.parquet", buf, "application/octet-stream")},
+        data={"projectName": "Spans", "projectDescription": "fixture"},
+    )
+    assert upload.status_code == 200, upload.text
+    pid = upload.json()["project_id"]
+    for mode in ("alphanumeric_only", "capitalize"):
+        response = client.post(
+            f"/projects/{pid}/transform",
+            json={
+                "operation_type": "textTransform",
+                "text_transform_params": {"column": "dur", "mode": mode},
+            },
+        )
+        assert response.status_code == 400, response.text
+        assert "not a text column" in response.json()["detail"]
+    after = client.get(f"/projects/get/{pid}")
+    assert after.status_code == 200, after.text
+    rows = after.json()["rows"]
+    assert [row[0] for row in rows] == ["P1D", "P2DT3H"]
+
+
 def test_transform_fill_custom_text_on_numeric_column_returns_400(client, tmp_path):
     """fillEmpty custom with a text value on a numeric column must not
     silently rewrite the column as object dtype: a CSV score column with one
