@@ -431,6 +431,14 @@ class MeltParams(BaseModel):
     var_name: str = "variable"
     value_name: str = "value"
 
+    @field_validator("var_name", "value_name")
+    @classmethod
+    def _validate_non_blank_name(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("var_name and value_name cannot be empty or whitespace-only")
+        return stripped
+
 
 # --- Transformation input/output schemas ---
 class SampleParams(BaseModel):

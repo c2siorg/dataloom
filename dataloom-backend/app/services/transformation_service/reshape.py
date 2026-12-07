@@ -120,6 +120,11 @@ def melt_dataframe(df: pd.DataFrame, params: MeltParams | dict) -> pd.DataFrame:
         var_name = params.var_name
         value_name = params.value_name
 
+    var_name = var_name.strip() if isinstance(var_name, str) else ""
+    value_name = value_name.strip() if isinstance(value_name, str) else ""
+    if not var_name or not value_name:
+        raise TransformationError("var_name and value_name cannot be empty or whitespace-only")
+
     # Validate id_vars
     missing_id = [c for c in id_vars if c not in df.columns]
     if missing_id:
