@@ -83,7 +83,7 @@ def test_upload_stays_async_and_offloads_blocking_io():
     assert inspect.iscoroutinefunction(projects.upload_project)
     source = inspect.getsource(projects.upload_project)
     assert "run_in_threadpool(store_upload" in source
-    assert "run_in_threadpool(read_table_safe" in source
+    assert "run_in_threadpool(read_uploaded_table" in source
 
 
 def test_concurrent_transforms_for_same_project_do_not_lose_updates(monkeypatch):

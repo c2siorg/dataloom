@@ -72,6 +72,7 @@ app/jobs/                → Background jobs, executed in-process off the reques
   context.py             → JobContext: throttled progress, cooperative cancel, enter_commit_phase()
 app/utils/
   security.py            → Filename sanitization, upload validation, query injection prevention, error redaction
+  dataset_limits.py      → Caps on how much data an upload may expand to (cells, decompressed bytes); read uploads with read_uploaded_table
   pandas_helpers.py      → Safe CSV I/O, DataFrame-to-response conversion
   df_cache.py            → Process-local LRU cache of parsed DataFrames, keyed on path/mtime/size
 app/models.py            → SQLModel ORM (User, PasswordResetToken, Project, ProjectFile, ProjectChangeLog, UndoStep, Checkpoint, Pipeline, PipelineStep, Job)
@@ -177,4 +178,5 @@ The single `/transform` endpoint dispatches to basic or complex handlers based o
 - `advanced_query` passes user input to `df.query()` — always goes through `prepare_query_expression()` (AST allowlist validation in `app/utils/security.py`); the regex-only `validate_query_string()` screen is not sufficient on its own
 - Never pass the request's Session to a job: it is closed once the response is sent. Jobs get Sessions from `runner.session_factory`, re-load rows by id, and write progress through their own short-lived Sessions (SQLite allows one writer at a time)
 - Call replay hooks (`on_step`, `before_commit`) outside the per-step `try/except` in `pipeline_service._replay` and the revert loop, or a cancel is reported as "Pipeline step N failed"
+- Parse a newly uploaded file with `dataset_limits.read_uploaded_table`, not `read_table_safe`: the byte cap does not bound Parquet or XLSX, which can declare millions of rows or unzip to hundreds of megabytes. Handlers that turn parse errors into a 400 must re-raise `DatasetTooLarge` so it stays a 413
 - Keep a single Alembic head: startup runs `upgrade head`, which refuses two. A new migration's `down_revision` is the current `uv run alembic heads`; `tests/test_job_runner.py::test_single_alembic_head` fails otherwise

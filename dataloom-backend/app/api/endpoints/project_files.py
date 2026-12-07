@@ -32,6 +32,7 @@ from app.services.project_service import (
     get_project_file,
     get_project_files,
 )
+from app.utils.dataset_limits import DatasetTooLarge, read_uploaded_table
 from app.utils.logging import get_logger
 from app.utils.pandas_helpers import dataframe_to_response, paginate_dataframe, read_table_safe
 from app.utils.project_locks import project_write_lock
@@ -54,7 +55,9 @@ def _read_upload_df(file: UploadFile):
         shutil.copyfileobj(file.file, tmp)
         tmp_path = Path(tmp.name)
     try:
-        return read_table_safe(tmp_path, use_cache=False)
+        return read_uploaded_table(tmp_path, use_cache=False)
+    except DatasetTooLarge:
+        raise
     except HTTPException as e:
         raise HTTPException(status_code=400, detail=f"Could not parse the uploaded {suffix} file.") from e
     finally:
@@ -181,9 +184,9 @@ async def add_file(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
-    # Validate the stored file parses before recording anything.
+    # Validate the stored file parses, within the size limits, before recording anything.
     try:
-        await run_in_threadpool(read_table_safe, stored_path)
+        await run_in_threadpool(read_uploaded_table, stored_path)
     except HTTPException as e:
         with suppress(FileNotFoundError):
             stored_path.unlink()
