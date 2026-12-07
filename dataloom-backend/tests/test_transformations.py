@@ -2569,3 +2569,36 @@ class TestConcatColumns:
             "c|2026-01-17",
             "d",
         ]
+
+
+class TestMeltBlankNames:
+    def test_melt_params_rejects_empty_and_whitespace(self):
+        from pydantic import ValidationError
+
+        from app.schemas.transforms import MeltParams
+
+        with pytest.raises(ValidationError, match="cannot be empty or whitespace-only"):
+            MeltParams(id_vars=["id"], var_name="", value_name="val")
+
+        with pytest.raises(ValidationError, match="cannot be empty or whitespace-only"):
+            MeltParams(id_vars=["id"], var_name="var", value_name="   ")
+
+    def test_melt_dataframe_rejects_empty_and_whitespace(self):
+        from app.services.transformation_service.reshape import melt_dataframe
+
+        df = pd.DataFrame({"id": [1, 2], "a": [10, 20]})
+        with pytest.raises(TransformationError, match="cannot be empty or whitespace-only"):
+            melt_dataframe(df, {"id_vars": ["id"], "var_name": "", "value_name": "val"})
+
+        with pytest.raises(TransformationError, match="cannot be empty or whitespace-only"):
+            melt_dataframe(df, {"id_vars": ["id"], "var_name": "var", "value_name": "   "})
+
+    @pytest.mark.parametrize("name", [" amount ", "   "])
+    def test_replay_preserves_recorded_headers(self, name):
+        from app.services.transformation_service import apply_logged_transformation
+
+        df = pd.DataFrame({"id": [1], "a": [10]})
+        details = {"melt_params": {"id_vars": ["id"], "value_name": name}}
+        replayed = apply_logged_transformation(df, "melt", details, replay=True)
+        assert replayed.columns.tolist() == ["id", "variable", name]
+        assert replayed[name].tolist() == [10]
