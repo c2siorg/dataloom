@@ -96,12 +96,13 @@ def pivot_table(
         raise TransformationError(f"Cannot aggregate column '{val}' with '{aggfunc_str}': {exc}") from exc
 
 
-def melt_dataframe(df: pd.DataFrame, params: MeltParams | dict) -> pd.DataFrame:
+def melt_dataframe(df: pd.DataFrame, params: MeltParams | dict, *, validate_new_input: bool = True) -> pd.DataFrame:
     """Unpivot a DataFrame from wide to long format.
 
     Args:
         df: Source DataFrame.
         params: MeltParams object or dictionary with id_vars, value_vars, var_name, value_name.
+        validate_new_input: Preserve original column names when replaying recorded history.
 
     Returns:
         Melted DataFrame.
@@ -119,6 +120,12 @@ def melt_dataframe(df: pd.DataFrame, params: MeltParams | dict) -> pd.DataFrame:
         value_vars = params.value_vars
         var_name = params.var_name
         value_name = params.value_name
+
+    if validate_new_input:
+        var_name = var_name.strip() if isinstance(var_name, str) else ""
+        value_name = value_name.strip() if isinstance(value_name, str) else ""
+        if not var_name or not value_name:
+            raise TransformationError("var_name and value_name cannot be empty or whitespace-only")
 
     # Validate id_vars
     missing_id = [c for c in id_vars if c not in df.columns]

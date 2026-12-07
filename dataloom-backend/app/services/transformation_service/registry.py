@@ -236,6 +236,7 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
         label="Melt",
         params_field="melt_params",
         missing_error="Melt parameters required",
+        new_input_guard=True,
         build_args=lambda d: (d["melt_params"],),
     ),
     OperationType.groupby: TransformationSpec(
