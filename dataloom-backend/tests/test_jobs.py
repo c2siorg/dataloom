@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select
 
 from app import models
+from app.config import get_settings
 from app.jobs import context as job_context
 from app.jobs import runner as runner_module
 from app.jobs.registry import PROJECT_GONE
@@ -283,7 +284,9 @@ class TestRevertJob:
         pd.testing.assert_frame_equal(pd.read_csv(_working_copy(db, project_id)), pd.read_csv(sample_csv))
         assert all(applied for _, _, applied in _log_state(client, project_id))
 
-    def test_progress_messages(self, client, project_id, record_progress):
+    def test_progress_messages_when_replaying(self, client, project_id, record_progress, monkeypatch):
+        """A checkpoint without a snapshot replays the log, one step per row."""
+        monkeypatch.setattr(get_settings(), "checkpoint_snapshot_limit", 0)
         self._history(client, project_id)
         checkpoint_id = _checkpoint_id(client, project_id, "sorted")
 
@@ -293,6 +296,19 @@ class TestRevertJob:
             "Reading project data",
             "Step 1 of 2 · Filter",
             "Step 2 of 2 · Sort",
+            "Saving",
+        ]
+
+    def test_progress_messages_from_snapshot(self, client, project_id, record_progress):
+        """A checkpoint with a snapshot restores in one step, whatever the log length."""
+        self._history(client, project_id)
+        checkpoint_id = _checkpoint_id(client, project_id, "sorted")
+
+        _submit(client, project_id, {"kind": "revert", "checkpoint_id": checkpoint_id})
+
+        assert [message for _, _, message in record_progress] == [
+            "Reading project data",
+            "Step 1 of 1 · Restore checkpoint",
             "Saving",
         ]
 

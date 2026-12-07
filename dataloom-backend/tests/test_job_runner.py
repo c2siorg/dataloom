@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 
 from app import models
+from app.config import get_settings
 from app.jobs import context as job_context
 from app.jobs.context import JobCancelled, JobContext, JobFailed
 from app.jobs.runner import redact_job_error
@@ -172,7 +173,15 @@ class TestServiceHooks:
         assert path.read_bytes() == before
         assert db.scalar(select(func.count()).select_from(models.ProjectChangeLog)) == 0
 
-    def test_revert_hooks_and_before_commit_failure(self, client, db, sample_csv):
+    @pytest.mark.parametrize(
+        ("snapshot_limit", "expected_steps"),
+        [(0, [(0, 1, "Filter")]), (20, [(0, 1, "Restore checkpoint")])],
+        ids=["replay", "snapshot"],
+    )
+    def test_revert_hooks_and_before_commit_failure(
+        self, client, db, sample_csv, monkeypatch, snapshot_limit, expected_steps
+    ):
+        monkeypatch.setattr(get_settings(), "checkpoint_snapshot_limit", snapshot_limit)
         project_id = _upload(client, sample_csv, "Revert hooks")
         client.post(f"/projects/{project_id}/transform", json=FILTER)
         client.post(f"/projects/{project_id}/save", params={"commit_message": "one"})
@@ -193,7 +202,7 @@ class TestServiceHooks:
                 before_commit=_raise_stop,
             )
 
-        assert seen == [(0, 1, "Filter")]
+        assert seen == expected_steps
         assert Path(project.file_path).read_bytes() == before
         unapplied = db.scalar(
             select(func.count())
