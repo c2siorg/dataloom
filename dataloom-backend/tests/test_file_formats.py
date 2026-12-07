@@ -133,16 +133,25 @@ class TestRoundTrip:
         """A mixed-type object column must not crash the parquet writer.
 
         pyarrow rejects columns holding e.g. both ints and strings; the writer
-        falls back to stringifying object columns so export never 500s.
+        stringifies only the rejected column so export never 500s.
         """
-        df = pd.DataFrame({"id": [1, 2, 3], "val": [10, "oops", 3.5]})
+        df = pd.DataFrame(
+            {
+                "id": [1, 2, 3],
+                "val": pd.Series([10, "oops", None], dtype=object),
+                "nullable_int": pd.Series([1, 2, None], dtype=object),
+            }
+        )
         path = tmp_path / "mixed.parquet"
 
         save_table_safe(df, path)  # must not raise
         result = read_table_safe(path)
 
-        assert result["val"].tolist() == ["10", "oops", "3.5"]
+        assert result["val"].iloc[:2].tolist() == ["10", "oops"]
+        assert pd.isna(result["val"].iloc[2])
         assert result["id"].tolist() == [1, 2, 3]
+        assert result["nullable_int"].dropna().tolist() == [1, 2]
+        assert pd.isna(result["nullable_int"].iloc[2])
 
     def test_parquet_preserves_dtypes(self, tmp_path):
         """Parquet is binary and should keep integer dtype (unlike CSV)."""
@@ -167,6 +176,16 @@ class TestRoundTrip:
             pd.Timestamp("2024-02-01"),
             pd.Timestamp("2024-03-01"),
         ]
+
+    def test_read_table_safe_preserves_parquet_datetime_like_strings(self, tmp_path):
+        path = tmp_path / "dates.parquet"
+        expected = pd.DataFrame({"created_at": ["2024-01-01", "2024-02-01", "2024-03-01"]})
+        expected.to_parquet(path, index=False)
+
+        result = read_table_safe(path)
+
+        assert result["created_at"].tolist() == expected["created_at"].tolist()
+        assert not pd.api.types.is_datetime64_any_dtype(result["created_at"])
 
     def test_read_table_safe_does_not_infer_string_years_as_datetime(
         self,
