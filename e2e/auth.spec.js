@@ -47,7 +47,7 @@ async function goToPage(page, route, heading) {
  */
 async function fillAuthForm(page, email, password) {
   await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password);
+  await page.getByLabel("Password", { exact: true }).fill(password);
 }
 
 /**
@@ -132,7 +132,7 @@ async function interceptAndStall(page, urlPattern, finalResponse) {
  */
 function passwordVisibilityTests() {
   test("password field is hidden by default", async ({ page }) => {
-    await expect(page.getByLabel("Password")).toHaveAttribute(
+    await expect(page.getByLabel("Password", { exact: true })).toHaveAttribute(
       "type",
       "password",
     );
@@ -141,13 +141,17 @@ function passwordVisibilityTests() {
   test("Show button reveals password; Hide button re-hides it", async ({
     page,
   }) => {
-    const input = page.getByLabel("Password");
+    const input = page.getByLabel("Password", { exact: true });
 
-    await stableClick(page.getByRole("button", { name: "Show" }));
+    await stableClick(
+      page.getByRole("button", { name: "Show password", exact: true }),
+    );
 
     await expect(input).toHaveAttribute("type", "text");
 
-    await stableClick(page.getByRole("button", { name: "Hide" }));
+    await stableClick(
+      page.getByRole("button", { name: "Hide password", exact: true }),
+    );
 
     await expect(input).toHaveAttribute("type", "password");
   });
@@ -172,7 +176,7 @@ test.describe("SignIn page", () => {
     await expect(page.getByText("Continue to your workspace.")).toBeVisible();
 
     await expect(page.getByLabel("Email")).toBeVisible();
-    await expect(page.getByLabel("Password")).toBeVisible();
+    await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
 
     await expect(page.getByRole("button", { name: "Continue" })).toBeVisible();
   });
@@ -349,7 +353,7 @@ test.describe("SignUp page", () => {
     ).toBeVisible();
 
     await expect(page.getByLabel("Email")).toBeVisible();
-    await expect(page.getByLabel("Password")).toBeVisible();
+    await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
 
     await expect(page.getByText("At least 8 characters.")).toBeVisible();
 
