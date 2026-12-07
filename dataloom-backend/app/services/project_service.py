@@ -20,6 +20,8 @@ from app.services.file_service import (
     get_original_path,
     restore_original,
     restore_snapshot,
+    snapshot_exists,
+    take_checkpoint_snapshot,
     take_snapshot,
     unlink_snapshots,
 )
@@ -505,7 +507,12 @@ def mark_step_redone(db: Session, step: models.UndoStep) -> None:
     _touch_project(db, step.project_id)
 
 
-def create_checkpoint(db: Session, project_id: uuid.UUID, message: str) -> models.Checkpoint:
+def create_checkpoint(
+    db: Session,
+    project_id: uuid.UUID,
+    message: str,
+    working_path: str | None = None,
+) -> models.Checkpoint:
     """Create a save checkpoint that points at the current end of the log.
 
     The checkpoint records *where* in the change log the user's data is, it
@@ -513,59 +520,124 @@ def create_checkpoint(db: Session, project_id: uuid.UUID, message: str) -> model
     ``log_position``, so a checkpoint that only says how far the log has been
     replayed cannot be invalidated by a later save, revert or delete.
 
+    With ``working_path``, the checkpoint also keeps a byte copy of the working
+    copy (see :func:`load_checkpoint_state`). A save does not rewrite the
+    working copy, so the copy is exactly the data being saved. Copies beyond
+    ``checkpoint_snapshot_limit`` are dropped, oldest first, and their
+    checkpoints go back to restoring by replay. The caller holds the project's
+    write lock.
+
     Args:
         db: Database session.
         project_id: The project to checkpoint.
         message: Commit message describing the save point.
+        working_path: The project's working copy, to keep a copy of. ``None``
+            records the position only.
 
     Returns:
         The created Checkpoint model instance.
     """
-    checkpoint = models.Checkpoint(project_id=project_id, message=message)
-    db.add(checkpoint)
-    db.flush()  # Assigns ID before the position is resolved
+    limit = get_settings().checkpoint_snapshot_limit
+    snapshot_path = None
+    if working_path and limit > 0:
+        try:
+            snapshot_path = take_checkpoint_snapshot(project_id, working_path)
+        except OSError:
+            # The save still succeeds; this checkpoint restores by replay, as
+            # checkpoints did before they kept a copy.
+            logger.exception("Failed to copy the working copy for a checkpoint: project_id=%s", project_id)
 
-    # Mark all unapplied logs as applied: what was unsaved is now saved work.
-    logs = (
-        db.query(models.ProjectChangeLog)
-        .filter(
-            models.ProjectChangeLog.project_id == project_id,
-            models.ProjectChangeLog.applied == False,  # noqa: E712
+    try:
+        checkpoint = models.Checkpoint(project_id=project_id, message=message, snapshot_path=snapshot_path)
+        db.add(checkpoint)
+        db.flush()  # Assigns ID before the position is resolved
+
+        # Mark all unapplied logs as applied: what was unsaved is now saved work.
+        logs = (
+            db.query(models.ProjectChangeLog)
+            .filter(
+                models.ProjectChangeLog.project_id == project_id,
+                models.ProjectChangeLog.applied == False,  # noqa: E712
+            )
+            .all()
         )
-        .all()
-    )
 
-    for log in logs:
-        log.applied = True
+        for log in logs:
+            log.applied = True
 
-    # The save covers every row the log holds, so it points at the last one.
-    # NULL means the log was still empty and the checkpoint holds the original
-    # file. Rows deleted by undo leave gaps, which is harmless: replaying up to
-    # a gap replays exactly the rows that survive below it.
-    checkpoint.log_position = (
-        db.query(sa.func.max(models.ProjectChangeLog.change_log_id))
-        .filter(models.ProjectChangeLog.project_id == project_id)
-        .scalar()
-    )
+        # The save covers every row the log holds, so it points at the last one.
+        # NULL means the log was still empty and the checkpoint holds the original
+        # file. Rows deleted by undo leave gaps, which is harmless: replaying up to
+        # a gap replays exactly the rows that survive below it.
+        checkpoint.log_position = (
+            db.query(sa.func.max(models.ProjectChangeLog.change_log_id))
+            .filter(models.ProjectChangeLog.project_id == project_id)
+            .scalar()
+        )
 
-    project = db.query(models.Project).filter(models.Project.project_id == project_id).first()
+        evicted_snapshots = _evict_checkpoint_snapshots(db, project_id, keep=checkpoint, limit=limit)
 
-    if project:
-        project.last_modified = datetime.now(UTC)
+        project = db.query(models.Project).filter(models.Project.project_id == project_id).first()
 
-    db.commit()
+        if project:
+            project.last_modified = datetime.now(UTC)
+
+        db.commit()
+    except Exception:
+        db.rollback()
+        if snapshot_path is not None:
+            unlink_snapshots([snapshot_path])
+        raise
+
+    # Only after the commit that stopped referencing them.
+    unlink_snapshots(evicted_snapshots)
     logger.info(
-        "Checkpoint created: id=%s, project_id=%s, log_position=%s, logs_applied=%d",
+        "Checkpoint created: id=%s, project_id=%s, log_position=%s, logs_applied=%d, snapshot=%s",
         checkpoint.id,
         project_id,
         checkpoint.log_position,
         len(logs),
+        snapshot_path is not None,
     )
     return checkpoint
 
 
-def _revert_target_position(db: Session, project_id: uuid.UUID, checkpoint_id: uuid.UUID | None) -> int | None:
-    """The log position a revert lands on, or None for the original upload.
+def _evict_checkpoint_snapshots(
+    db: Session,
+    project_id: uuid.UUID,
+    keep: models.Checkpoint,
+    limit: int,
+) -> list[str]:
+    """Drop checkpoint snapshots beyond ``limit``, newest kept, ``keep`` always kept.
+
+    Clears ``snapshot_path`` on the evicted checkpoints, which then restore by
+    replay, and returns their files for the caller to delete after the commit.
+    Does not commit.
+    """
+    with_snapshots = (
+        db.query(models.Checkpoint)
+        .filter(
+            models.Checkpoint.project_id == project_id,
+            models.Checkpoint.snapshot_path.is_not(None),
+            models.Checkpoint.id != keep.id,
+        )
+        .all()
+    )
+    # created_at has one-second resolution, so the log position breaks ties.
+    with_snapshots.sort(
+        key=lambda cp: (cp.created_at or datetime.min, cp.log_position or 0),
+        reverse=True,
+    )
+    room = max(limit - (1 if keep.snapshot_path else 0), 0)
+    evicted = []
+    for checkpoint in with_snapshots[room:]:
+        evicted.append(checkpoint.snapshot_path)
+        checkpoint.snapshot_path = None
+    return evicted
+
+
+def _revert_target(db: Session, project_id: uuid.UUID, checkpoint_id: uuid.UUID | None) -> models.Checkpoint | None:
+    """The checkpoint a revert lands on, or None for the original upload.
 
     Raises:
         HTTPException: 404 if the checkpoint does not belong to the project.
@@ -583,7 +655,51 @@ def _revert_target_position(db: Session, project_id: uuid.UUID, checkpoint_id: u
     )
     if not checkpoint:
         raise HTTPException(status_code=404, detail="Checkpoint not found")
-    return checkpoint.log_position
+    return checkpoint
+
+
+def usable_checkpoint_snapshot(checkpoint: models.Checkpoint | None) -> str | None:
+    """The checkpoint's snapshot file, if it has one that is still on disk."""
+    if checkpoint is None or not snapshot_exists(checkpoint.snapshot_path):
+        return None
+    return checkpoint.snapshot_path
+
+
+def load_checkpoint_state(
+    db: Session,
+    project: models.Project,
+    checkpoint: models.Checkpoint | None,
+    on_step: Callable[[int, int, str], None] | None = None,
+) -> pd.DataFrame:
+    """Return the data a checkpoint saved, or the original upload for ``None``.
+
+    A checkpoint with a snapshot file is read from that file: it holds the bytes
+    the user saved, so it cannot differ from them. Without one (saved before
+    checkpoints kept a copy, or evicted by ``checkpoint_snapshot_limit``), the
+    data is rebuilt by replaying the change log onto the original upload up to
+    the checkpoint's position.
+
+    Args:
+        db: Database session.
+        project: The checkpoint's project.
+        checkpoint: The checkpoint, or None for the original upload.
+        on_step: Optional progress hook, as in
+            :func:`replay_service.replay_log_rows`. Reading a snapshot reports
+            one step. Whatever it raises propagates.
+    """
+    snapshot_path = usable_checkpoint_snapshot(checkpoint)
+    if snapshot_path is not None:
+        if on_step is not None:
+            on_step(0, 1, "Restore checkpoint")
+        return read_table_safe(snapshot_path)
+
+    return replay_service.restore_checkpoint_state(
+        db,
+        project.project_id,
+        get_original_path(project.file_path),
+        checkpoint.log_position if checkpoint is not None else None,
+        on_step=on_step,
+    )
 
 
 def revert_project(
@@ -594,12 +710,14 @@ def revert_project(
     on_step: Callable[[int, int, str], None] | None = None,
     before_commit: Callable[[], None] | None = None,
 ) -> pd.DataFrame:
-    """Rebuild a project's working copy from its original file.
+    """Put a project's working copy back to a checkpoint, or to the original upload.
 
-    With a checkpoint, replays the change log up to the position that
-    checkpoint points at; without one, restores the original upload. A revert
-    row in the log replays as the state it restored, so the result is the data
-    that was there even when later checkpoints were saved, deleted or rewound.
+    A checkpoint that kept a snapshot file is restored from it byte for byte.
+    One without (see :func:`load_checkpoint_state`) is rebuilt from the original
+    file by replaying the change log up to the position the checkpoint points
+    at; a revert row in the log replays as the state it restored, so the result
+    is the data that was there even when later checkpoints were saved, deleted
+    or rewound. Without a checkpoint, the original upload is restored.
 
     Unapplied logs are cleared and the revert is appended to the log as a row of
     its own, so a later save cannot re-apply stale transformations on top of the
@@ -626,19 +744,18 @@ def revert_project(
             whatever reading the original file raises.
     """
     project_id = project.project_id
-    target_position = _revert_target_position(db, project_id, checkpoint_id)
-    df = replay_service.restore_checkpoint_state(
-        db,
-        project_id,
-        get_original_path(project.file_path),
-        target_position,
-        on_step=on_step,
-    )
+    checkpoint = _revert_target(db, project_id, checkpoint_id)
+    target_position = checkpoint.log_position if checkpoint is not None else None
+    snapshot_path = usable_checkpoint_snapshot(checkpoint)
+    df = load_checkpoint_state(db, project, checkpoint, on_step=on_step)
 
     if before_commit is not None:
         before_commit()
 
     working_path = Path(project.file_path)
+    # Same format: swap the snapshot's bytes in. Otherwise (the working copy's
+    # format changed since the save) write the frame read from it.
+    restore_bytes = snapshot_path is not None and Path(snapshot_path).suffix == working_path.suffix
     with tempfile.NamedTemporaryFile(
         dir=working_path.parent,
         prefix=".revert-backup-",
@@ -649,7 +766,10 @@ def revert_project(
 
     try:
         shutil.copy2(working_path, backup_path)
-        save_table_safe(df, project.file_path)
+        if restore_bytes:
+            restore_snapshot(snapshot_path, project.file_path)
+        else:
+            save_table_safe(df, project.file_path)
 
         # Records the revert as the log row that makes the rewrite reproducible,
         # clears the unapplied rows it just discarded and commits.
@@ -759,7 +879,7 @@ def log_revert(
     )
 
 
-def delete_checkpoint(db: Session, checkpoint_id: uuid.UUID, project_id: uuid.UUID) -> None:
+def delete_checkpoint(db: Session, checkpoint_id: uuid.UUID, project_id: uuid.UUID) -> str | None:
     """Delete a checkpoint.
 
     Only the pointer goes. The change log is shared, untouched history, so the
@@ -770,6 +890,10 @@ def delete_checkpoint(db: Session, checkpoint_id: uuid.UUID, project_id: uuid.UU
         db: Database session.
         checkpoint_id: The checkpoint to delete.
         project_id: The project the checkpoint belongs to.
+
+    Returns:
+        The checkpoint's snapshot file, if it had one, for the caller to delete
+        once the delete has committed.
 
     Raises:
         HTTPException: If the checkpoint is not found.
@@ -787,9 +911,11 @@ def delete_checkpoint(db: Session, checkpoint_id: uuid.UUID, project_id: uuid.UU
     if not checkpoint:
         raise HTTPException(status_code=404, detail="Checkpoint not found")
 
+    snapshot_path = checkpoint.snapshot_path
     db.delete(checkpoint)
     db.flush()
     logger.info("Deleted checkpoint: id=%s, project_id=%s", checkpoint_id, project_id)
+    return snapshot_path
 
 
 def _normalize_project_name(name: str) -> str:
@@ -1040,7 +1166,13 @@ def reset_project(
 
     # Collect snapshot paths before deleting the undo/redo rows.
     undo_steps = db.query(models.UndoStep).filter(models.UndoStep.project_id == project_id).all()
-    stale_snapshots = _snapshot_paths(undo_steps)
+    stale_snapshots = _snapshot_paths(undo_steps) + [
+        row[0]
+        for row in db.query(models.Checkpoint.snapshot_path).filter(
+            models.Checkpoint.project_id == project_id,
+            models.Checkpoint.snapshot_path.is_not(None),
+        )
+    ]
 
     # Back up the current working file so it can be restored if the
     # database transaction fails.

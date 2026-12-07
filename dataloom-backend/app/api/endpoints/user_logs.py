@@ -6,11 +6,10 @@ from sqlmodel import Session
 
 from app import database, models, schemas
 from app.api import dependencies
-from app.services import replay_service
 from app.services.dataset_comparison_service import compare_dataframes
-from app.services.file_service import get_original_path
+from app.services.file_service import unlink_snapshots
 from app.services.job_service import ensure_no_active_exclusive_job
-from app.services.project_service import delete_checkpoint, get_checkpoints
+from app.services.project_service import delete_checkpoint, get_checkpoints, load_checkpoint_state
 from app.utils.pandas_helpers import read_table_safe
 from app.utils.project_locks import project_write_lock
 
@@ -68,9 +67,10 @@ def compare_checkpoint(
 ):
     """Compare the current working dataset with a saved checkpoint.
 
-    The checkpoint dataset is reconstructed from the immutable original file by
-    replaying the change log up to the position the checkpoint points at, which
-    is the same rule a revert uses.
+    The checkpoint dataset is read the same way a revert reads it: from the copy
+    the checkpoint kept when it was saved, or, for a checkpoint without one, by
+    replaying the change log onto the immutable original file up to the
+    position the checkpoint points at.
     """
     checkpoint = (
         db.query(models.Checkpoint)
@@ -85,12 +85,7 @@ def compare_checkpoint(
         raise HTTPException(status_code=404, detail="Checkpoint not found")
 
     try:
-        checkpoint_df = replay_service.restore_checkpoint_state(
-            db,
-            project_id,
-            get_original_path(project.file_path),
-            checkpoint.log_position,
-        )
+        checkpoint_df = load_checkpoint_state(db, project, checkpoint)
     except HTTPException:
         raise
     except Exception as exc:
@@ -140,6 +135,9 @@ def delete_project_checkpoint(
     """
     ensure_no_active_exclusive_job(db, project_id)
     with project_write_lock(project_id):
-        delete_checkpoint(db, checkpoint_id, project_id)
+        snapshot_path = delete_checkpoint(db, checkpoint_id, project_id)
         db.commit()
+    # Only after the commit that stopped referencing it.
+    if snapshot_path is not None:
+        unlink_snapshots([snapshot_path])
     return {"success": True, "message": "Checkpoint deleted"}

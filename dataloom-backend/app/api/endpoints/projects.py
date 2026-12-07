@@ -239,7 +239,8 @@ def save_project(
     """Save the current working dataset as a checkpoint.
 
     The working copy already reflects the user's latest accepted transforms, so
-    checkpoint creation should preserve that current dataset and only update the
+    checkpoint creation preserves that current dataset: it keeps a byte copy of
+    the working copy for revert and compare, and only updates the
     checkpoint/log metadata for pending actions.
 
     Saving also clears undo and redo: they cover unsaved work only, so every
@@ -267,7 +268,7 @@ def save_project(
         # cannot leave a redo stack pointing past the saved state.
         stale_snapshots = discard_undo_history(db, project_id)
         # Create checkpoint (marks logs as applied)
-        checkpoint = create_checkpoint(db, project_id, commit_message)
+        checkpoint = create_checkpoint(db, project_id, commit_message, working_path=project.file_path)
         unlink_snapshots(stale_snapshots)
 
     response_df, pagination = paginate_dataframe(df, page, page_size)
@@ -293,12 +294,13 @@ def revert_to_checkpoint(
 ):
     """Revert project to its original state or to a specific checkpoint.
 
-    Either way the working copy is rebuilt from the original file by replaying
-    the change log up to the target position, so the result is the data that
-    was there, whatever has happened to the other checkpoints since. The revert
-    itself is appended to that log as a row of its own, which is what keeps a
-    later checkpoint from replaying rows the user has rewound past. Answers 409
-    while a job is rewriting the project.
+    A checkpoint that kept a copy of the data it saved is restored from that
+    copy byte for byte. Older checkpoints are rebuilt from the original file by
+    replaying the change log up to the target position, so the result is the
+    data that was there, whatever has happened to the other checkpoints since.
+    The revert itself is appended to that log as a row of its own, which is what
+    keeps a later checkpoint from replaying rows the user has rewound past.
+    Answers 409 while a job is rewriting the project.
     """
     ensure_no_active_exclusive_job(db, project_id)
     with project_write_lock(project_id):
