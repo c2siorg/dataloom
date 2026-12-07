@@ -134,6 +134,27 @@ class TestGuardrailsAndEdgeCases:
         with pytest.raises(TransformationError, match="not a text column"):
             text_transform(df, column="dt", mode="alphanumeric_only")
 
+    def test_timedelta_column_rejected(self):
+        """Verify timedelta columns are rejected.
+
+        Durations slipped through the non-text guard (bool, numeric and
+        datetime are all rejected, timedelta was not): alphanumeric_only
+        rewrote '1 days' as '1 days 000000' and flipped the column to
+        object dtype, and capitalize flipped the dtype while leaving the
+        values looking unchanged. An all-NaT column still returns
+        untouched through the early all-null path.
+        """
+        df = pd.DataFrame({"dur": pd.to_timedelta(["1 days", "2 days 03:00:00"])})
+        with pytest.raises(TransformationError, match="not a text column"):
+            text_transform(df, column="dur", mode="alphanumeric_only")
+        with pytest.raises(TransformationError, match="not a text column"):
+            text_transform(df, column="dur", mode="capitalize")
+        # An all-NaT column is rejected too, mirroring the datetime branch
+        # (only the numeric branch carves out all-null columns).
+        all_null = pd.DataFrame({"dur": pd.to_timedelta([None, None])})
+        with pytest.raises(TransformationError, match="not a text column"):
+            text_transform(all_null, column="dur", mode="alphanumeric_only")
+
     def test_alphanumeric_only_strips_underscore(self):
         """Verify alphanumeric_only strips underscores as non-alphanumeric characters."""
         df = pd.DataFrame({"text": ["user_name_123!#", "hello_world"]})
