@@ -102,13 +102,17 @@ def melt_dataframe(df: pd.DataFrame, params: MeltParams | dict, *, validate_new_
     Args:
         df: Source DataFrame.
         params: MeltParams object or dictionary with id_vars, value_vars, var_name, value_name.
-        validate_new_input: Preserve original column names when replaying recorded history.
+        validate_new_input: Apply the new-input checks (non-blank
+            ``var_name``/``value_name``, non-empty ``value_vars`` list).
+            Replay of an already-recorded step passes ``False`` so a history
+            saved before the checks existed still restores as recorded.
 
     Returns:
         Melted DataFrame.
 
     Raises:
-        TransformationError: If columns are missing or overlap.
+        TransformationError: If columns are missing or overlap, or if
+            value_vars is an explicitly empty list.
     """
     if isinstance(params, dict):
         id_vars = params.get("id_vars", [])
@@ -126,6 +130,12 @@ def melt_dataframe(df: pd.DataFrame, params: MeltParams | dict, *, validate_new_
         value_name = value_name.strip() if isinstance(value_name, str) else ""
         if not var_name or not value_name:
             raise TransformationError("var_name and value_name cannot be empty or whitespace-only")
+        # An explicitly empty value_vars list is not "melt nothing": pandas
+        # returns 0 rows when id_vars are given (the dataset is wiped) and
+        # melts every column when id_vars are empty. Null means "all non-id
+        # columns", so an empty list here is almost certainly a mistake.
+        if value_vars is not None and len(value_vars) == 0:
+            raise TransformationError("value_vars must not be empty: leave it unset to melt all non-id columns")
 
     # Validate id_vars
     missing_id = [c for c in id_vars if c not in df.columns]
