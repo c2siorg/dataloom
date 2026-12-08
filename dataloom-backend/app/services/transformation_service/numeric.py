@@ -491,10 +491,15 @@ def encode_categorical(
             raise TransformationError(f"Cannot use drop_first=True on column '{column}' with only 1 unique category.")
 
         prefix_str = prefix.strip() if prefix and prefix.strip() else column
-        str_distinct = [str(cat) for cat in distinct_categories]
-        categories_to_encode = str_distinct[1:] if drop_first else str_distinct
+        # Keep native category values for equality comparisons against typed Series
+        # (int, float, bool, datetime); stringify only when building column names.
+        categories_to_encode = distinct_categories[1:] if drop_first else distinct_categories
 
         dummy_col_names = [f"{prefix_str}_{cat}" for cat in categories_to_encode]
+        if len(dummy_col_names) != len(set(dummy_col_names)):
+            raise TransformationError(
+                f"One-hot encoding column '{column}' produces duplicate dummy column names."
+            )
         collisions = [
             col
             for col in dummy_col_names
