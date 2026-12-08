@@ -91,6 +91,16 @@ def handle_outliers(
             )
 
     non_null = series.dropna()
+    # Non-finite values (inf/-inf) silently corrupt the zscore and percentile
+    # methods: zscore's mean becomes inf and its std NaN, so no value is ever
+    # flagged; percentile's 0.99 quantile is inf itself, so inf is never
+    # above the upper bound. Reject them instead of returning silently wrong
+    # data, mirroring scale_numeric. NaN stays allowed — it is excluded from
+    # the statistics and preserved in place below.
+    if ((non_null == float("inf")) | (non_null == float("-inf"))).any():
+        raise TransformationError(
+            f"Column '{column}' contains non-finite values (inf or -inf). Outlier detection requires finite values."
+        )
     if len(non_null) < 4:
         logger.warning(
             "Column '%s' has fewer than 4 non-null values (%d); skipping outlier detection.", column, len(non_null)
