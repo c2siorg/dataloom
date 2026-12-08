@@ -538,7 +538,10 @@ def string_replace(df: pd.DataFrame, column: str, find_value: str, replace_value
         raise TransformationError("find_value must not be empty")
 
     df = df.copy()
-    df[column] = df[column].astype(str).str.replace(find_value, replace_value, regex=False)
+    series = df[column]
+    # Preserve missing values rather than turning NaN/None/<NA> into literal strings.
+    replaced = series.astype(str).str.replace(find_value, replace_value, regex=False)
+    df[column] = replaced.astype(object).where(series.notna(), series)
     return df
 
 
