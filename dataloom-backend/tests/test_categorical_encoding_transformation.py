@@ -112,6 +112,42 @@ class TestOneHotEncoding:
         with pytest.raises(TransformationError, match="only 1 unique category"):
             encode_categorical(df, column="cat", method="one_hot", drop_first=True)
 
+    def test_one_hot_numeric_and_boolean_columns_activate_matching_rows(self):
+        """One-hot encoding non-string columns compares native values rather than stringified labels."""
+        df = pd.DataFrame(
+            {
+                "code": [1, 2, 1, 3],
+                "flag": [True, False, True, False],
+                "score": [1.5, 2.5, 1.5, np.nan],
+            }
+        )
+
+        int_result = encode_categorical(df, column="code", method="one_hot")
+        assert int_result["code_1"].tolist() == [1, 0, 1, 0]
+        assert int_result["code_2"].tolist() == [0, 1, 0, 0]
+        assert int_result["code_3"].tolist() == [0, 0, 0, 1]
+
+        bool_result = encode_categorical(df, column="flag", method="one_hot")
+        assert bool_result["flag_False"].tolist() == [0, 1, 0, 1]
+        assert bool_result["flag_True"].tolist() == [1, 0, 1, 0]
+
+        float_result = encode_categorical(df, column="score", method="one_hot")
+        assert float_result["score_1.5"].tolist() == [1, 0, 1, 0]
+        assert float_result["score_2.5"].tolist() == [0, 1, 0, 0]
+
+    def test_one_hot_datetime_column_activates_matching_rows(self):
+        """One-hot encoding a datetime column compares Timestamps rather than formatted strings."""
+        df = pd.DataFrame(
+            {
+                "day": pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-01", None]),
+            }
+        )
+        result = encode_categorical(df, column="day", method="one_hot")
+        col_jan1 = f"day_{pd.Timestamp('2024-01-01')}"
+        col_jan2 = f"day_{pd.Timestamp('2024-01-02')}"
+        assert result[col_jan1].tolist() == [1, 0, 1, 0]
+        assert result[col_jan2].tolist() == [0, 1, 0, 0]
+
 
 class TestLabelAndFrequencyEncoding:
     """Tests for Label (ordinal) and Relative Frequency encoding algorithms."""
