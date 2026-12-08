@@ -63,6 +63,19 @@ def resolve_transformation(name: str) -> Callable[..., pd.DataFrame]:
     return getattr(sys.modules[__package__], name)
 
 
+def _merge_build_args(details: dict) -> tuple:
+    """Resolve mergeDataset replay args across flat legacy logs and ``merge_params`` logs."""
+    merged = {**details, **(details.get("merge_params") or {})}
+    return (
+        merged.get("file_path"),
+        merged.get("left_on"),
+        merged.get("right_on"),
+        merged.get("how", "inner"),
+        merged.get("suffixes", ("_left", "_right")),
+        merged.get("max_rows_limit"),
+    )
+
+
 TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
     OperationType.filter: TransformationSpec(
         func="apply_filter",
@@ -273,14 +286,7 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
         label="Merge dataset",
         params_field="merge_params",
         missing_error="Merge dataset operations must use the /merge endpoint",
-        build_args=lambda d: (
-            (d.get("merge_params") or d).get("file_path"),
-            (d.get("merge_params") or d).get("left_on"),
-            (d.get("merge_params") or d).get("right_on"),
-            (d.get("merge_params") or d).get("how", "inner"),
-            (d.get("merge_params") or d).get("suffixes", ("_left", "_right")),
-            (d.get("merge_params") or d).get("max_rows_limit"),
-        ),
+        build_args=_merge_build_args,
         reusable=False,
     ),
     OperationType.handleOutliers: TransformationSpec(
