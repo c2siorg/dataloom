@@ -13,6 +13,8 @@ from app.services.transformation_service.common import (
     _cast_to_bool,
     _is_nullable_integer_dtype,
     _parse_bool,
+    _resolve_column,
+    _resolve_output_column,
 )
 from app.utils.pandas_helpers import parse_datetime_column
 
@@ -569,28 +571,14 @@ def text_transform(
         TransformationError: If the column does not exist, mode is unknown,
             column is non-text, or output_column collides.
     """
-    column_stripped = column.strip()
-    stripped_to_original = {col.strip(): col for col in df.columns}
-    if column_stripped not in stripped_to_original:
-        available = list(df.columns)
-        raise TransformationError(f"Column '{column}' not found. Available columns: {available}")
-    column = stripped_to_original[column_stripped]
+    column = _resolve_column(df, column)
 
     valid_modes = {m.value for m in TextTransformCase}
     mode_str = str(mode).lower().strip()
     if mode_str not in valid_modes:
         raise TransformationError(f"Unknown text transform mode: '{mode}'. Supported modes: {sorted(valid_modes)}")
 
-    target_col = column
-    if output_column is not None:
-        out_col_clean = output_column.strip()
-        if not out_col_clean:
-            raise TransformationError("output_column must not be empty or whitespace only.")
-        if out_col_clean in stripped_to_original and out_col_clean != column_stripped:
-            raise TransformationError(
-                f"Output column '{out_col_clean}' already exists in DataFrame. Please specify a distinct output_column."
-            )
-        target_col = column if out_col_clean == column_stripped else out_col_clean
+    target_col = _resolve_output_column(df, column, output_column)
 
     series = df[column]
     if (
