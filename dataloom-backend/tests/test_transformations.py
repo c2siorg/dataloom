@@ -4,7 +4,9 @@ import numpy as np
 import pandas as pd
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 
+from app.schemas import FilterCondition, FilterParameters
 from app.services.transformation_service import (
     TransformationError,
     add_column,
@@ -198,6 +200,103 @@ class TestFilter:
         with pytest.raises(TransformationError, match="Cannot apply filter condition"):
             apply_filter(df, "a", ">", "2")
 
+    def test_filter_not_contains_case_insensitive_and_keeps_nan(self):
+        df = pd.DataFrame(
+            {
+                "id": [1, 2, 3, 4],
+                "email": ["alice@example.com", "BOB@TEST.ORG", None, "carol@test.io"],
+            }
+        )
+        result = apply_filter(df, "email", "not_contains", "@test.")
+        assert result["id"].tolist() == [1, 3]
+
+    def test_filter_not_contains_keeps_nan_even_when_searching_nan_text(self):
+        df = pd.DataFrame({"id": [1, 2, 3], "note": ["nanobot", np.nan, "plain"]})
+        result = apply_filter(df, "note", "not_contains", "nan")
+        assert result["id"].tolist() == [2, 3]
+
+    def test_filter_not_contains_literal_metacharacters(self):
+        df = pd.DataFrame({"c": ["a.b", "axb", "price (USD)"]})
+        assert apply_filter(df, "c", "not_contains", "a.b")["c"].tolist() == ["axb", "price (USD)"]
+        assert apply_filter(df, "c", "not_contains", "(")["c"].tolist() == ["a.b", "axb"]
+
+    def test_filter_not_contains_numeric_and_empty_result(self):
+        df = pd.DataFrame({"code": [1234, 1299]})
+        assert apply_filter(df, "code", "not_contains", "99")["code"].tolist() == [1234]
+        empty = apply_filter(df, "code", "not_contains", "12")
+        assert empty.empty
+        assert list(empty.columns) == ["code"]
+
+    def test_filter_starts_with_case_insensitive_and_excludes_nan(self):
+        df = pd.DataFrame({"sku": ["INV-001", "inv-002", "ORD-003", None, np.nan]})
+        result = apply_filter(df, "sku", "starts_with", "INV-")
+        assert result["sku"].tolist() == ["INV-001", "inv-002"]
+        # NaN must never match as the literal string "nan"
+        assert apply_filter(df, "sku", "starts_with", "n").empty
+
+    def test_filter_starts_with_numeric_column(self):
+        df = pd.DataFrame({"code": [1234, 5678, 1299]})
+        result = apply_filter(df, "code", "starts_with", "12")
+        assert result["code"].tolist() == [1234, 1299]
+
+    def test_filter_starts_with_literal_metacharacters_and_empty_result(self):
+        df = pd.DataFrame({"c": ["a.b_file", "axb_file", "(draft) doc"]})
+        assert apply_filter(df, "c", "starts_with", "a.b")["c"].tolist() == ["a.b_file"]
+        assert apply_filter(df, "c", "starts_with", "(")["c"].tolist() == ["(draft) doc"]
+        empty = apply_filter(df, "c", "starts_with", "zzz")
+        assert empty.empty
+        assert list(empty.columns) == ["c"]
+
+    def test_filter_ends_with_case_insensitive_and_excludes_nan(self):
+        df = pd.DataFrame({"file": ["report.pdf", "INVOICE.PDF", "notes.txt", None, np.nan]})
+        result = apply_filter(df, "file", "ends_with", ".pdf")
+        assert result["file"].tolist() == ["report.pdf", "INVOICE.PDF"]
+        # NaN must never match as the literal string "nan"
+        assert apply_filter(df, "file", "ends_with", "n").empty
+
+    def test_filter_ends_with_numeric_and_literal_metacharacters(self):
+        num_df = pd.DataFrame({"code": [1234, 5634, 5678]})
+        assert apply_filter(num_df, "code", "ends_with", "34")["code"].tolist() == [1234, 5634]
+
+        meta_df = pd.DataFrame({"c": ["ver_a.b", "ver_axb", "price (USD", "plain"]})
+        assert apply_filter(meta_df, "c", "ends_with", "a.b")["c"].tolist() == ["ver_a.b"]
+        assert apply_filter(meta_df, "c", "ends_with", "(").empty
+        assert apply_filter(meta_df, "c", "ends_with", "(usd")["c"].tolist() == ["price (USD"]
+
+    def test_filter_is_empty_and_is_not_empty(self):
+        df = pd.DataFrame(
+            {
+                "id": [1, 2, 3, 4],
+                "city": ["Paris", None, "Rome", np.nan],
+                "amount": [10.0, np.nan, 30.0, 40.0],
+            }
+        )
+        assert apply_filter(df, "city", "is_empty")["id"].tolist() == [2, 4]
+        assert apply_filter(df, "city", "is_not_empty")["id"].tolist() == [1, 3]
+        assert apply_filter(df, "amount", "is_empty", "")["id"].tolist() == [2]
+        assert apply_filter(df, "amount", "is_not_empty", "")["id"].tolist() == [1, 3, 4]
+
+        # Empty result when no missing values exist (or when all values are missing)
+        no_empty = apply_filter(df, "id", "is_empty")
+        assert no_empty.empty
+        assert list(no_empty.columns) == ["id", "city", "amount"]
+
+        all_missing = pd.DataFrame({"x": [None, np.nan]})
+        none_filled = apply_filter(all_missing, "x", "is_not_empty")
+        assert none_filled.empty
+        assert list(none_filled.columns) == ["x"]
+
+    def test_filter_parameters_schema_value_optional_only_for_empty_checks(self):
+        for cond in (FilterCondition.IS_EMPTY, FilterCondition.IS_NOT_EMPTY, "is_empty", "is_not_empty"):
+            params = FilterParameters(column="city", condition=cond)
+            assert params.value == ""
+
+        for cond in ("=", "!=", ">", "<", ">=", "<=", "contains", "not_contains", "starts_with", "ends_with"):
+            with pytest.raises(ValidationError):
+                FilterParameters(column="city", condition=cond)
+            with pytest.raises(ValidationError):
+                FilterParameters(column="city", condition=cond, value="")
+
 
 class TestSort:
     def test_sort_ascending(self, sample_df):
@@ -328,6 +427,27 @@ class TestApplyLoggedTransformationFilterSort:
         details = {"parameters": {"column": "age", "condition": ">=", "value": "28"}}
         replayed = apply_logged_transformation(sample_df, "filter", details)
         direct = apply_filter(sample_df, "age", ">=", "28")
+        pd.testing.assert_frame_equal(replayed, direct)
+
+    @pytest.mark.parametrize(
+        ("condition", "params"),
+        [
+            ("not_contains", {"column": "city", "condition": "not_contains", "value": "york"}),
+            ("starts_with", {"column": "name", "condition": "starts_with", "value": "al"}),
+            ("ends_with", {"column": "city", "condition": "ends_with", "value": "go"}),
+            ("is_empty", {"column": "city", "condition": "is_empty"}),
+            ("is_not_empty", {"column": "city", "condition": "is_not_empty", "value": ""}),
+        ],
+    )
+    def test_expanded_filter_operators_replay_matches_apply_filter(self, condition, params):
+        df = pd.DataFrame(
+            {
+                "name": ["Alice", "Bob", "Charlie"],
+                "city": ["New York", None, "Chicago"],
+            }
+        )
+        replayed = apply_logged_transformation(df, "filter", {"parameters": params})
+        direct = apply_filter(df, params["column"], condition, params.get("value", ""))
         pd.testing.assert_frame_equal(replayed, direct)
 
     def test_sort_replay_matches_apply_sort(self, sample_df):

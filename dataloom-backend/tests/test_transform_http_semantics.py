@@ -1185,3 +1185,132 @@ def test_transform_pivot_rejects_sum_on_text_column(client, project_id):
 
     assert response.status_code == 400, response.text
     assert "Cannot sum text column" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("condition", ["is_empty", "is_not_empty"])
+def test_transform_filter_empty_checks_accept_omitted_value(client, tmp_path, condition):
+    path = tmp_path / "with_blanks.csv"
+    path.write_text("name,city\nAlice,Paris\nBob,\nCharlie,Rome\n", encoding="utf-8")
+    with open(path, "rb") as f:
+        upload = client.post(
+            "/projects/upload",
+            files={"file": ("with_blanks.csv", f, "text/csv")},
+            data={"projectName": "Blanks", "projectDescription": "fixture"},
+        )
+    assert upload.status_code == 200, upload.text
+    pid = upload.json()["project_id"]
+
+    response = client.post(
+        f"/projects/{pid}/transform",
+        params={"preview": "true"},
+        json={
+            "operation_type": "filter",
+            "parameters": {"column": "city", "condition": condition},
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    names = [row[0] for row in response.json()["rows"]]
+    assert names == (["Bob"] if condition == "is_empty" else ["Alice", "Charlie"])
+
+
+@pytest.mark.parametrize("condition", ["starts_with", "ends_with", "not_contains", "contains", "="])
+def test_transform_filter_valued_conditions_without_value_return_422(client, project_id, condition):
+    omitted = client.post(
+        f"/projects/{project_id}/transform",
+        json={
+            "operation_type": "filter",
+            "parameters": {"column": "name", "condition": condition},
+        },
+    )
+    assert omitted.status_code == 422, omitted.text
+
+    blank = client.post(
+        f"/projects/{project_id}/transform",
+        json={
+            "operation_type": "filter",
+            "parameters": {"column": "name", "condition": condition, "value": ""},
+        },
+    )
+    assert blank.status_code == 422, blank.text
+
+
+def test_transform_expanded_filter_undo_redo_revert_and_pipeline_replay(client, tmp_path):
+    csv_text = (
+        "id,sku,email,city\n"
+        "1,INV-100,alice@example.com,Paris\n"
+        "2,INV-200,bob@test.org,London\n"
+        "3,ORD-300,carol@example.com,\n"
+        "4,inv-400,dan@example.com,\n"
+    )
+    src_csv = tmp_path / "orders.csv"
+    src_csv.write_text(csv_text, encoding="utf-8")
+
+    def _upload_orders(name: str) -> str:
+        with open(src_csv, "rb") as f:
+            resp = client.post(
+                "/projects/upload",
+                files={"file": ("orders.csv", f, "text/csv")},
+                data={"projectName": name, "projectDescription": "fixture"},
+            )
+        assert resp.status_code == 200, resp.text
+        return resp.json()["project_id"]
+
+    pid = _upload_orders("Orders Primary")
+    target_pid = _upload_orders("Orders Target")
+
+    # Step 1: starts_with "INV-" -> keeps ids 1, 2, 4
+    step1 = {
+        "operation_type": "filter",
+        "parameters": {"column": "sku", "condition": "starts_with", "value": "INV-"},
+    }
+    preview_resp = client.post(f"/projects/{pid}/transform", params={"preview": "true"}, json=step1)
+    assert preview_resp.status_code == 200, preview_resp.text
+    assert [r[0] for r in preview_resp.json()["rows"]] == [1, 2, 4]
+
+    commit1 = client.post(f"/projects/{pid}/transform", json=step1)
+    assert commit1.status_code == 200, commit1.text
+    assert [r[0] for r in client.get(f"/projects/get/{pid}").json()["rows"]] == [1, 2, 4]
+
+    # Undo and Redo of new operator
+    assert client.post(f"/projects/{pid}/undo").status_code == 200
+    assert [r[0] for r in client.get(f"/projects/get/{pid}").json()["rows"]] == [1, 2, 3, 4]
+    assert client.post(f"/projects/{pid}/redo").status_code == 200
+    assert [r[0] for r in client.get(f"/projects/get/{pid}").json()["rows"]] == [1, 2, 4]
+
+    # Save checkpoint A after step 1
+    assert client.post(f"/projects/{pid}/save", params={"commit_message": "checkpoint-a"}).status_code == 200
+    checkpoints = client.get(f"/logs/checkpoints/{pid}").json()
+    checkpoint_a_id = checkpoints[0]["id"]
+
+    # Step 2: not_contains "@test." -> keeps ids 1, 4
+    step2 = {
+        "operation_type": "filter",
+        "parameters": {"column": "email", "condition": "not_contains", "value": "@test."},
+    }
+    assert client.post(f"/projects/{pid}/transform", json=step2).status_code == 200
+    assert [r[0] for r in client.get(f"/projects/get/{pid}").json()["rows"]] == [1, 4]
+
+    # Step 3: is_empty on city -> keeps id 4
+    step3 = {
+        "operation_type": "filter",
+        "parameters": {"column": "city", "condition": "is_empty", "value": ""},
+    }
+    assert client.post(f"/projects/{pid}/transform", json=step3).status_code == 200
+    assert [r[0] for r in client.get(f"/projects/get/{pid}").json()["rows"]] == [4]
+
+    # Save pipeline from the 3 logged filter steps and replay on target_pid
+    logs = sorted(client.get(f"/logs/{pid}").json(), key=lambda entry: entry["id"])
+    steps = [{"action_type": entry["action_type"], "action_details": entry["action_details"]} for entry in logs]
+    pipe_resp = client.post("/pipelines", json={"name": "Filter Trio", "project_id": pid, "steps": steps})
+    assert pipe_resp.status_code in (200, 201), pipe_resp.text
+    pipeline_id = pipe_resp.json()["id"]
+
+    apply_resp = client.post(f"/pipelines/{pipeline_id}/apply", json={"project_id": target_pid})
+    assert apply_resp.status_code == 200, apply_resp.text
+    assert [r[0] for r in client.get(f"/projects/get/{target_pid}").json()["rows"]] == [4]
+
+    # Revert primary project to checkpoint A (replays starts_with from original upload) -> ids 1, 2, 4
+    revert_resp = client.post(f"/projects/{pid}/revert", params={"checkpoint_id": checkpoint_a_id})
+    assert revert_resp.status_code == 200, revert_resp.text
+    assert [r[0] for r in client.get(f"/projects/get/{pid}").json()["rows"]] == [1, 2, 4]
