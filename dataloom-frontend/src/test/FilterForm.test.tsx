@@ -132,6 +132,109 @@ describe("FilterForm", () => {
     expect(screen.getByLabelText("Condition")).toHaveValue("=");
   });
 
+  it("renders all expanded condition options", () => {
+    renderForm();
+
+    const conditionSelect = screen.getByLabelText("Condition") as HTMLSelectElement;
+    const options = Array.from(conditionSelect.options).map((o) => ({
+      value: o.value,
+      label: o.textContent,
+    }));
+
+    expect(options).toEqual([
+      { value: "=", label: "=" },
+      { value: "!=", label: "!= (not equal)" },
+      { value: ">", label: ">" },
+      { value: "<", label: "<" },
+      { value: ">=", label: ">=" },
+      { value: "<=", label: "<=" },
+      { value: "contains", label: "contains" },
+      { value: "not_contains", label: "does not contain" },
+      { value: "starts_with", label: "starts with" },
+      { value: "ends_with", label: "ends with" },
+      { value: "is_empty", label: "is empty" },
+      { value: "is_not_empty", label: "is not empty" },
+    ]);
+  });
+
+  it.each(["is_empty", "is_not_empty"] as const)(
+    "disables and clears the value input for %s and submits empty value",
+    async (condition) => {
+      const user = userEvent.setup();
+
+      renderForm();
+
+      await user.selectOptions(screen.getByLabelText("Column"), "amount");
+      const valueInput = screen.getByTestId("filter-value");
+      await user.type(valueInput, "123");
+      expect(valueInput).toHaveValue("123");
+      expect(valueInput).not.toBeDisabled();
+
+      await user.selectOptions(screen.getByLabelText("Condition"), condition);
+      expect(valueInput).toBeDisabled();
+      expect(valueInput).toHaveValue("");
+
+      await user.click(screen.getByRole("button", { name: "Apply Filter" }));
+
+      await waitFor(() => {
+        expect(transformProject).toHaveBeenCalledWith(
+          "project-123",
+          {
+            operation_type: FILTER,
+            parameters: {
+              column: "amount",
+              condition,
+              value: "",
+            },
+          },
+          {
+            preview: true,
+            page: 1,
+            pageSize: 50,
+          },
+        );
+      });
+
+      // Switching back to a valued condition re-enables the input
+      await user.selectOptions(screen.getByLabelText("Condition"), "starts_with");
+      expect(valueInput).not.toBeDisabled();
+    },
+  );
+
+  it.each([
+    ["not_contains", "test"],
+    ["starts_with", "INV-"],
+    ["ends_with", ".pdf"],
+  ] as const)("submits %s condition with value %s", async (condition, val) => {
+    const user = userEvent.setup();
+
+    renderForm();
+
+    await user.selectOptions(screen.getByLabelText("Column"), "created_at");
+    await user.selectOptions(screen.getByLabelText("Condition"), condition);
+    await user.type(screen.getByTestId("filter-value"), val);
+    await user.click(screen.getByRole("button", { name: "Apply Filter" }));
+
+    await waitFor(() => {
+      expect(transformProject).toHaveBeenCalledWith(
+        "project-123",
+        {
+          operation_type: FILTER,
+          parameters: {
+            column: "created_at",
+            condition,
+            value: val,
+          },
+        },
+        {
+          preview: true,
+          page: 1,
+          pageSize: 50,
+        },
+      );
+    });
+  });
+
   it("shows a validation error when no column is selected", async () => {
     const user = userEvent.setup();
 

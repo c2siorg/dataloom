@@ -9,13 +9,26 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.schemas.enums import AggFunc, DropDup, FillStrategy, FilterCondition, OperationType
 
+_VALUELESS_FILTER_CONDITIONS = {FilterCondition.IS_EMPTY, FilterCondition.IS_NOT_EMPTY}
+_EMPTY_STRING_ALLOWED_CONDITIONS = {FilterCondition.EQ, FilterCondition.NEQ}
+
 
 class FilterParameters(BaseModel):
     """Parameters for a column filter operation."""
 
     column: str
     condition: FilterCondition
-    value: str
+    value: str = ""
+
+    @model_validator(mode="after")
+    def validate_value_for_condition(self):
+        if self.condition in _VALUELESS_FILTER_CONDITIONS:
+            return self
+        if "value" not in self.model_fields_set:
+            raise ValueError(f"value is required for filter condition '{self.condition}'")
+        if self.value == "" and self.condition not in _EMPTY_STRING_ALLOWED_CONDITIONS:
+            raise ValueError(f"value must be non-empty for filter condition '{self.condition}'")
+        return self
 
 
 class SortCriterion(BaseModel):
