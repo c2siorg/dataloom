@@ -127,6 +127,27 @@ def _has_stripped_column(df: pd.DataFrame, name: str) -> bool:
     return any(col.strip() == name.strip() for col in df.columns)
 
 
+def _resolve_output_column(df: pd.DataFrame, column: str, output_column: str | None) -> str:
+    """Resolve an optional destination column name and guard against collisions.
+
+    When ``output_column`` is None, returns ``column`` for in-place mutation.
+    Otherwise strips whitespace, rejects blank names, and rejects collisions
+    with any column other than the already-resolved source ``column``.
+    """
+    if output_column is None:
+        return column
+
+    out_col_clean = output_column.strip()
+    if not out_col_clean:
+        raise TransformationError("output_column must not be empty or whitespace only.")
+
+    if any(col != column and col.strip() == out_col_clean for col in df.columns):
+        raise TransformationError(
+            f"Output column '{out_col_clean}' already exists in DataFrame. Please specify a distinct output_column."
+        )
+    return column if out_col_clean == column.strip() else out_col_clean
+
+
 def _is_nullable_integer_dtype(dtype) -> bool:
     """Return True for pandas nullable integer extension dtypes (Int8..Int64, UInt8..UInt64)."""
     return isinstance(dtype, pd.api.extensions.ExtensionDtype) and pd.api.types.is_integer_dtype(dtype)
