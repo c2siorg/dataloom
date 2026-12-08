@@ -2128,3 +2128,26 @@ class TestStringReplace:
         result = string_replace(sample_df, "city", "New York", "Los Angeles")
         assert result.columns.tolist() == sample_df.columns.tolist()
         assert len(result) == len(sample_df)
+
+    def test_preserves_missing_values_across_dtypes(self):
+        df = pd.DataFrame(
+            {
+                "text": ["foo", None, np.nan, "nan"],
+                "num": [1.5, np.nan, 2.5, 3.5],
+                "nullable_int": pd.Series([10, pd.NA, 30, 40], dtype="Int64"),
+            }
+        )
+
+        text_res = string_replace(df, "text", "nan", "missing_label")
+        assert text_res["text"].iloc[0] == "foo"
+        assert pd.isna(text_res["text"].iloc[1])
+        assert pd.isna(text_res["text"].iloc[2])
+        assert text_res["text"].iloc[3] == "missing_label"
+
+        num_res = string_replace(df, "num", "1", "9")
+        assert num_res["num"].iloc[0] == "9.5"
+        assert pd.isna(num_res["num"].iloc[1])
+
+        int_res = string_replace(df, "nullable_int", "10", "99")
+        assert int_res["nullable_int"].iloc[0] == "99"
+        assert pd.isna(int_res["nullable_int"].iloc[1])
