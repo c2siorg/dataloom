@@ -37,6 +37,11 @@ class TransformationSpec:
         reusable: When ``False``, the operation is bound to the project it was
             logged against and may not be replayed on another one — so it cannot
             belong to a saved pipeline.
+        new_input_guard: When ``True``, ``func`` accepts a
+            ``validate_new_input`` keyword guarding input that was accepted
+            before the guard existed. Fresh dispatch keeps the default
+            (guard on); replaying a recorded step passes ``False`` so saved
+            histories restore exactly as recorded.
     """
 
     func: str
@@ -46,6 +51,7 @@ class TransformationSpec:
     build_args: Callable[[dict], tuple]
     replay_tolerant: bool = False
     reusable: bool = True
+    new_input_guard: bool = False
 
 
 def _col_params(details: dict, field: str) -> dict:
@@ -308,6 +314,7 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
             d["outlier_params"].get("flag_column"),
         ),
         reusable=True,
+        new_input_guard=True,
     ),
     OperationType.scaleNumeric: TransformationSpec(
         func="scale_numeric",
@@ -469,18 +476,24 @@ def operation_summary(action_type: str, action_details: dict, max_length: int = 
     return summary if len(summary) <= max_length else summary[: max_length - 1] + "…"
 
 
-def apply_logged_transformation(df: pd.DataFrame, action_type: str, action_details: dict) -> pd.DataFrame:
-    """Replay a logged transformation from its serialized form.
+def apply_logged_transformation(
+    df: pd.DataFrame, action_type: str, action_details: dict, *, replay: bool = False
+) -> pd.DataFrame:
+    """Apply a logged transformation from its serialized form.
 
-    Used by the save endpoint to apply pending transformations to the original
-    dataset file. Each action_details dict contains the serialized parameters
-    from the original TransformationInput, so dispatch resolves through the same
+    Each action_details dict contains the serialized parameters from the
+    original TransformationInput, so dispatch resolves through the same
     TRANSFORMATION_REGISTRY the execution path uses.
 
     Args:
         df: Source DataFrame.
         action_type: The operation type string.
         action_details: Dict of the full transformation parameters.
+        replay: ``True`` when rebuilding a project's own recorded history
+            (checkpoint restore, revert): steps recorded before a
+            ``new_input_guard`` existed must reproduce their saved result, so
+            the guard is switched off. Applying recorded steps to new data
+            (a pipeline run) leaves it ``False`` and the guard applies.
 
     Returns:
         Transformed DataFrame.
@@ -501,4 +514,5 @@ def apply_logged_transformation(df: pd.DataFrame, action_type: str, action_detai
             return df
         raise
 
-    return resolve_transformation(spec.func)(df, *args)
+    kwargs = {"validate_new_input": False} if replay and spec.new_input_guard else {}
+    return resolve_transformation(spec.func)(df, *args, **kwargs)
