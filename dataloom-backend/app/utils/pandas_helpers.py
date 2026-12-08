@@ -77,6 +77,44 @@ def _scalarize_unhashable_columns(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _bytes_to_text(values: list[Any]) -> list[Any]:
+    """Convert one column's ``bytes`` cells to text, leaving other cells as-is.
+
+    A column whose bytes are all valid UTF-8 is text stored in a binary
+    column, so it decodes. Anything else (hashes, UUIDs, images) becomes its
+    Python bytes literal, e.g. ``b'\\xff\\x00'``: readable, lossless, and
+    what the nested-value pass above and the CSV writer already produce for
+    ``bytes``.
+    """
+    try:
+        return [v.decode("utf-8") if isinstance(v, bytes) else v for v in values]
+    except UnicodeDecodeError:
+        return [repr(v) if isinstance(v, bytes) else v for v in values]
+
+
+def _stringify_bytes_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Store ``bytes`` cell values as text.
+
+    Parquet binary columns (``binary``, ``large_binary``, ``fixed_size_binary``)
+    arrive as Python ``bytes``. A tabular tool has no cell editor for raw
+    bytes, and they break the same consumers nested values do: the response
+    encoder decodes them as UTF-8 and raises on anything else, and the ``.str``
+    accessor used by profiling and quality checks refuses them. Null cells
+    stay null.
+    """
+    bytes_columns = [
+        column
+        for column in df.select_dtypes(include=["object"]).columns
+        if any(isinstance(v, bytes) for v in df[column])
+    ]
+    if not bytes_columns:
+        return df
+    df = df.copy()
+    for column in bytes_columns:
+        df[column] = _bytes_to_text(df[column].tolist())
+    return df
+
+
 def _read_and_infer(path: Path) -> pd.DataFrame:
     """Parse a dataset file and infer its datetime columns.
 
@@ -92,7 +130,7 @@ def _read_and_infer(path: Path) -> pd.DataFrame:
     # data-path benchmarks regressed ~91% on ``test_read_csv_uncached``
     # when this ran unconditionally).
     if fmt.extension == ".parquet":
-        return _scalarize_unhashable_columns(df)
+        return _stringify_bytes_columns(_scalarize_unhashable_columns(df))
     return df
 
 
