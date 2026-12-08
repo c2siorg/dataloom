@@ -26,6 +26,8 @@ def handle_outliers(
     lower_percentile: float | None = None,
     upper_percentile: float | None = None,
     flag_column: str | None = None,
+    *,
+    validate_new_input: bool = True,
 ) -> pd.DataFrame:
     """Detect and remediate statistical outliers in a numeric column.
 
@@ -45,6 +47,9 @@ def handle_outliers(
         lower_percentile: Lower quantile for percentile method (default 0.01).
         upper_percentile: Upper quantile for percentile method (default 0.99).
         flag_column: Custom name for the boolean indicator column when action='flag'.
+        validate_new_input: Reject non-finite values. Replay of an
+            already-recorded step passes ``False`` so a history saved before
+            the check existed still restores as recorded.
 
     Returns:
         New transformed DataFrame with outliers remediated.
@@ -92,6 +97,16 @@ def handle_outliers(
             )
 
     non_null = series.dropna()
+    # Non-finite values (inf/-inf) silently corrupt the zscore and percentile
+    # methods: zscore's mean becomes inf and its std NaN, so no value is ever
+    # flagged; percentile's 0.99 quantile is inf itself, so inf is never
+    # above the upper bound. Reject them instead of returning silently wrong
+    # data, mirroring scale_numeric. NaN stays allowed — it is excluded from
+    # the statistics and preserved in place below.
+    if validate_new_input and ((non_null == float("inf")) | (non_null == float("-inf"))).any():
+        raise TransformationError(
+            f"Column '{column}' contains non-finite values (inf or -inf). Outlier detection requires finite values."
+        )
     if len(non_null) < 4:
         logger.warning(
             "Column '%s' has fewer than 4 non-null values (%d); skipping outlier detection.", column, len(non_null)
