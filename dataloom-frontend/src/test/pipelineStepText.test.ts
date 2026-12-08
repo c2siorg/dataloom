@@ -27,6 +27,14 @@ describe("stepSummary", () => {
     expect(stepSummary("filter", details)).toBe("age > 26");
   });
 
+  it("summarizes a valueless filter without trailing space", () => {
+    const details = {
+      operation_type: "filter",
+      parameters: { column: "city", condition: "is_empty", value: "" },
+    };
+    expect(stepSummary("filter", details)).toBe("city is_empty");
+  });
+
   it("summarizes multi-key sorts with direction arrows", () => {
     const details = {
       operation_type: "sort",
