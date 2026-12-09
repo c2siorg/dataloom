@@ -291,7 +291,10 @@ def _write_parquet(df: pd.DataFrame, path: Path, *_ignored) -> None:
         # so a parquet write/export never crashes on messy data.
         coerced = df.copy()
         obj_cols = coerced.select_dtypes(include="object").columns
-        coerced[obj_cols] = coerced[obj_cols].astype(str)
+        # Preserve missing values as None rather than literal "None"/"nan" strings.
+        for col in obj_cols:
+            series = coerced[col]
+            coerced[col] = series.astype(str).astype(object).where(series.notna(), None)
         coerced.to_parquet(path, index=False)
 
 
