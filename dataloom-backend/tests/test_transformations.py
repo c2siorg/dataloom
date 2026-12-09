@@ -1776,6 +1776,18 @@ class TestStandardizeDates:
         result = standardize_dates(df, "d", "iso")
         assert result["d"].tolist() == ["2026-05-20", "2026-04-03", "2026-03-26"]
 
+    def test_year_first_dates_are_not_read_day_first(self):
+        """26-03-2026 makes the column day-first, but 2026-02-03 is still 3 February."""
+        df = pd.DataFrame({"d": ["2026-02-03", "26-03-2026", "2026-02-03 10:30:00"]})
+        result = standardize_dates(df, "d", "iso")
+        assert result["d"].tolist() == ["2026-02-03", "2026-03-26", "2026-02-03"]
+
+    def test_year_first_dates_with_mixed_offsets_are_not_read_day_first(self):
+        """The per-value fallback for mixed UTC offsets keeps year-first dates too."""
+        df = pd.DataFrame({"d": ["2026-02-03T10:00:00+05:30", "2026-02-03T10:00:00Z", "26-03-2026"]})
+        result = standardize_dates(df, "d", "iso")
+        assert result["d"].tolist() == ["2026-02-03", "2026-02-03", "2026-03-26"]
+
     def test_unparseable_values_survive_verbatim(self):
         df = pd.DataFrame({"d": ["2026-05-20", "UNKNOWN", "Yesterday", "26-03-2026"]})
         result = standardize_dates(df, "d", "iso")
