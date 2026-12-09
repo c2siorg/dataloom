@@ -144,6 +144,27 @@ class TestRoundTrip:
         assert result["val"].tolist() == ["10", "oops", "3.5"]
         assert result["id"].tolist() == [1, 2, 3]
 
+    def test_parquet_write_fallback_preserves_missing_values(self, tmp_path):
+        """The mixed-type fallback must keep None/NaN as null rather than 'None'/'nan' strings."""
+        df = pd.DataFrame(
+            {
+                "val": [10, "oops", None, float("nan")],
+                "city": ["NYC", None, "LA", float("nan")],
+            }
+        )
+        path = tmp_path / "mixed_nulls.parquet"
+
+        save_table_safe(df, path)
+        result = read_table_safe(path)
+
+        assert result["val"].iloc[:2].tolist() == ["10", "oops"]
+        assert pd.isna(result["val"].iloc[2])
+        assert pd.isna(result["val"].iloc[3])
+        assert result["city"].iloc[0] == "NYC"
+        assert pd.isna(result["city"].iloc[1])
+        assert result["city"].iloc[2] == "LA"
+        assert pd.isna(result["city"].iloc[3])
+
     def test_parquet_preserves_dtypes(self, tmp_path):
         """Parquet is binary and should keep integer dtype (unlike CSV)."""
         df = pd.DataFrame({"age": [30, 25]})
