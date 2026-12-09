@@ -1185,3 +1185,21 @@ def test_transform_pivot_rejects_sum_on_text_column(client, project_id):
 
     assert response.status_code == 400, response.text
     assert "Cannot sum text column" in response.json()["detail"]
+
+
+def test_transform_melt_rejects_empty_value_vars(client, project_id):
+    response = client.post(
+        f"/projects/{project_id}/transform",
+        json={
+            "operation_type": "melt",
+            "melt_params": {"id_vars": ["name"], "value_vars": []},
+        },
+    )
+
+    assert response.status_code == 400, response.text
+    assert "value_vars must not be empty" in response.json()["detail"]
+
+    # The project still loads with its rows intact after the rejection.
+    get_response = client.get(f"/projects/get/{project_id}")
+    assert get_response.status_code == 200, get_response.text
+    assert len(get_response.json()["rows"]) == 4

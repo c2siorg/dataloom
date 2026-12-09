@@ -47,3 +47,28 @@ def test_melt_conflict_with_target_name_raises(sample_df):
 
     with pytest.raises(TransformationError, match="conflicts with an id_var"):
         melt_dataframe(sample_df, params)
+
+
+def test_melt_empty_value_vars_raises(sample_df):
+    # An explicitly empty value_vars list silently wipes the dataset when
+    # id_vars are given (0 rows) and melts every column when they are not,
+    # while null melts all non-id columns as documented.
+    params = MeltParams(id_vars=["ID", "Name"], value_vars=[])
+    with pytest.raises(TransformationError, match="value_vars must not be empty"):
+        melt_dataframe(sample_df, params)
+
+    params = MeltParams(id_vars=[], value_vars=[])
+    with pytest.raises(TransformationError, match="value_vars must not be empty"):
+        melt_dataframe(sample_df, params)
+
+    # Same guard applies to raw dict params.
+    with pytest.raises(TransformationError, match="value_vars must not be empty"):
+        melt_dataframe(sample_df, {"id_vars": ["ID"], "value_vars": []})
+
+
+def test_melt_null_value_vars_still_melts_all_non_id_columns(sample_df):
+    params = MeltParams(id_vars=["ID", "Name"], value_vars=None)
+    result = melt_dataframe(sample_df, params)
+
+    assert len(result) == 4
+    assert result.columns.tolist() == ["ID", "Name", "variable", "value"]

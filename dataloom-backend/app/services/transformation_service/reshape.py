@@ -107,7 +107,8 @@ def melt_dataframe(df: pd.DataFrame, params: MeltParams | dict) -> pd.DataFrame:
         Melted DataFrame.
 
     Raises:
-        TransformationError: If columns are missing or overlap.
+        TransformationError: If columns are missing or overlap, or if
+            value_vars is an explicitly empty list.
     """
     if isinstance(params, dict):
         id_vars = params.get("id_vars", [])
@@ -119,6 +120,13 @@ def melt_dataframe(df: pd.DataFrame, params: MeltParams | dict) -> pd.DataFrame:
         value_vars = params.value_vars
         var_name = params.var_name
         value_name = params.value_name
+
+    # An explicitly empty value_vars list is not "melt nothing": pandas
+    # returns 0 rows when id_vars are given (the dataset is wiped) and
+    # melts every column when id_vars are empty. Null means "all non-id
+    # columns", so an empty list here is almost certainly a mistake.
+    if value_vars is not None and len(value_vars) == 0:
+        raise TransformationError("value_vars must not be empty: leave it unset to melt all non-id columns")
 
     # Validate id_vars
     missing_id = [c for c in id_vars if c not in df.columns]
