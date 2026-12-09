@@ -7,12 +7,14 @@ from datetime import date, datetime
 
 import pandas as pd
 
-from app.schemas import FillStrategy, TextTransformCase
+from app.schemas import DateComponent, FillStrategy, TextTransformCase
 from app.services.transformation_service.common import (
     TransformationError,
     _cast_to_bool,
+    _has_stripped_column,
     _is_nullable_integer_dtype,
     _parse_bool,
+    _resolve_column,
 )
 from app.utils.pandas_helpers import parse_datetime_column
 
@@ -517,6 +519,55 @@ def standardize_dates(df: pd.DataFrame, column: str, output_format: str) -> pd.D
     df[column] = formatted.where(parsed.notna(), df[column])
 
     return df
+
+
+_DATE_PART_EXTRACTORS: dict[str, Callable[[pd.Series], pd.Series]] = {
+    "year": lambda s: s.dt.year,
+    "month": lambda s: s.dt.month,
+    "day": lambda s: s.dt.day,
+    "day_of_week": lambda s: s.dt.dayofweek,
+    "hour": lambda s: s.dt.hour,
+    "quarter": lambda s: s.dt.quarter,
+}
+
+
+def extract_date_part(
+    df: pd.DataFrame,
+    column: str,
+    component: str | DateComponent,
+    output_column: str | None = None,
+) -> pd.DataFrame:
+    column = _resolve_column(df, column)
+
+    comp = (component.value if isinstance(component, DateComponent) else str(component)).strip()
+    extractor = _DATE_PART_EXTRACTORS.get(comp)
+    if extractor is None:
+        supported = sorted(_DATE_PART_EXTRACTORS.keys())
+        raise TransformationError(f"Unsupported date component: '{component}'. Supported: {supported}")
+
+    if output_column is not None:
+        target_col = output_column.strip()
+        if not target_col:
+            raise TransformationError("output_column must not be empty or whitespace only.")
+    else:
+        target_col = f"{column.strip()}_{comp}"
+
+    if _has_stripped_column(df, target_col):
+        raise TransformationError(
+            f"Output column '{target_col}' already exists in DataFrame. Please specify a distinct output_column."
+        )
+
+    series = df[column]
+    if pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
+        raise TransformationError(f"Column '{column}' is {series.dtype}. Expected a datetime or date string column.")
+
+    parsed = pd.to_datetime(series, errors="coerce")
+    if series.notna().any() and parsed.isna().all():
+        raise TransformationError(f"Column '{column}' cannot be parsed as datetime.")
+
+    result_df = df.copy()
+    result_df[target_col] = extractor(parsed).astype(float)
+    return result_df
 
 
 def string_replace(df: pd.DataFrame, column: str, find_value: str, replace_value: str) -> pd.DataFrame:

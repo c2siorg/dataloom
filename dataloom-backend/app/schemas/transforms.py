@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.schemas.enums import AggFunc, DropDup, FillStrategy, FilterCondition, OperationType
+from app.schemas.enums import AggFunc, DateComponent, DropDup, FillStrategy, FilterCondition, OperationType
 
 
 class FilterParameters(BaseModel):
@@ -214,6 +214,14 @@ class ClipNumericParams(BaseModel):
         if self.lower is not None and self.upper is not None and self.lower > self.upper:
             raise ValueError(f"Lower bound ({self.lower}) cannot be greater than upper bound ({self.upper}).")
         return self
+
+
+class ExtractDatePartParams(BaseModel):
+    """Parameters for extracting a datetime component into a new column."""
+
+    column: str
+    component: DateComponent
+    output_column: str | None = None
 
 
 class EncodingMethod(StrEnum):
@@ -472,6 +480,7 @@ class TransformationInput(BaseModel):
     math_transform_params: MathTransformParams | None = None
     bin_numeric_params: BinNumericParams | None = None
     text_transform_params: TextTransformParams | None = None
+    extract_date_part_params: ExtractDatePartParams | None = None
 
 
 class BasicQueryResponse(BaseModel):

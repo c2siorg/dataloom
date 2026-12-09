@@ -49,6 +49,7 @@ class OperationType(StrEnum):
     mathTransform = "mathTransform"
     binNumeric = "binNumeric"
     textTransform = "textTransform"
+    extractDatePart = "extractDatePart"
 
 
 class DropDup(StrEnum):
@@ -102,3 +103,14 @@ class ReportSection(StrEnum):
     profiles = "profiles"
     quality = "quality"
     provenance = "provenance"
+
+
+class DateComponent(StrEnum):
+    """Supported datetime components for extractDatePart."""
+
+    year = "year"
+    month = "month"
+    day = "day"
+    day_of_week = "day_of_week"
+    hour = "hour"
+    quarter = "quarter"
