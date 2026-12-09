@@ -475,19 +475,52 @@ class TestDistinctValueChecks:
         from app.utils import pandas_helpers
 
         checked = []
-        real_check = pandas_helpers._looks_like_datetime
+        real_check = pandas_helpers._date_like_pattern
 
         def counting_check(value):
             checked.append(value)
             return real_check(value)
 
-        monkeypatch.setattr(pandas_helpers, "_looks_like_datetime", counting_check)
+        monkeypatch.setattr(pandas_helpers, "_date_like_pattern", counting_check)
         df = pd.DataFrame({"event_date": _dates(300) * 20})
 
         _infer_datetime_columns(df)
 
         # 1,000 sampled values for the pre-gate, then each of the 300 distinct values once.
         assert len(checked) == _DATETIME_SAMPLE_SIZE + 300
+
+    def test_iso_dates_skip_the_day_first_scan(self, monkeypatch):
+        from app.utils import pandas_helpers
+
+        scanned = []
+        real_infer = pandas_helpers._infer_dayfirst
+
+        def recording_infer(values):
+            scanned.append(len(values))
+            return real_infer(values)
+
+        monkeypatch.setattr(pandas_helpers, "_infer_dayfirst", recording_infer)
+        timestamps = pd.date_range("2024-01-01", periods=5000, freq="min")
+        df = pd.DataFrame({"created_at": [str(ts) for ts in timestamps]})
+
+        result = _infer_datetime_columns(df)
+
+        assert pd.api.types.is_datetime64_any_dtype(result["created_at"])
+        # The sampled pre-gate scans its sample; the full column scans nothing,
+        # because no ISO value can show day-first vs month-first.
+        assert scanned[-1] == 0
+
+    def test_day_first_detected_among_other_date_formats(self):
+        # Only DD/MM/YYYY values without a time carry the convention; the
+        # month-name values and the values with a time must not hide it.
+        values = ["13/01/2024", "05/06/2024", "March 4, 2024", "05/06/2024 10:30"] * 1500
+        df = pd.DataFrame({"event_date": values})
+
+        result = _infer_datetime_columns(df)
+
+        assert result.at[0, "event_date"] == pd.Timestamp("2024-01-13")
+        assert result.at[1, "event_date"] == pd.Timestamp("2024-06-05")
+        assert result.at[3, "event_date"] == pd.Timestamp("2024-06-05 10:30")
 
     def test_mostly_unique_column_still_converts(self):
         timestamps = pd.date_range("2024-01-01", periods=5000, freq="min")
