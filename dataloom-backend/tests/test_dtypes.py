@@ -107,6 +107,30 @@ class TestDataframeToResponse:
 
 
 class TestInferDatetimeColumns:
+    def test_year_first_values_in_day_first_column_keep_their_month(self):
+        # 13/01/2024 makes the column day-first; that must not turn
+        # 2024-02-03 into 2 March.
+        values = ["13/01/2024", "2024-02-03", "05/06/2024", "2024-02-03 10:30:00"] * 300
+        df = pd.DataFrame({"event_date": values})
+
+        result = _infer_datetime_columns(df)
+
+        assert result.at[0, "event_date"] == pd.Timestamp("2024-01-13")
+        assert result.at[1, "event_date"] == pd.Timestamp("2024-02-03")
+        assert result.at[2, "event_date"] == pd.Timestamp("2024-06-05")
+        assert result.at[3, "event_date"] == pd.Timestamp("2024-02-03 10:30:00")
+
+    def test_year_first_values_with_mixed_offsets_keep_their_month(self):
+        # Mixed offsets take the UTC fallback; year-first values stay year-first.
+        values = ["13/01/2024", "2024-02-03T10:00:00Z", "2024-02-03T10:00:00+02:00"] * 300
+        df = pd.DataFrame({"event_date": values})
+
+        result = _infer_datetime_columns(df)
+
+        assert result.at[0, "event_date"] == pd.Timestamp("2024-01-13", tz="UTC")
+        assert result.at[1, "event_date"] == pd.Timestamp("2024-02-03 10:00:00", tz="UTC")
+        assert result.at[2, "event_date"] == pd.Timestamp("2024-02-03 08:00:00", tz="UTC")
+
     def test_converts_valid_datetime_column(self):
         df = pd.DataFrame(
             {
