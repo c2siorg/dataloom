@@ -198,6 +198,78 @@ class TestFilter:
         with pytest.raises(TransformationError, match="Cannot apply filter condition"):
             apply_filter(df, "a", ">", "2")
 
+    def test_filter_not_contains_case_insensitive_and_keeps_nan(self):
+        df = pd.DataFrame({"email": ["a@test.com", "B@TEST.COM", "c@prod.com", None]})
+        result = apply_filter(df, "email", "not_contains", "@test")
+        assert result["email"].iloc[0] == "c@prod.com"
+        assert len(result) == 2
+        assert pd.isna(result["email"].iloc[1])
+
+    def test_filter_not_contains_nan_string_keeps_missing_rows(self):
+        df = pd.DataFrame({"word": ["banana", "apple", None]})
+        result = apply_filter(df, "word", "not_contains", "nan")
+        assert len(result) == 2
+        assert result["word"].iloc[0] == "apple"
+        assert pd.isna(result["word"].iloc[1])
+
+    def test_filter_not_contains_literal_metacharacters(self):
+        df = pd.DataFrame({"c": ["a.b", "axb", "price (USD)"]})
+        assert apply_filter(df, "c", "not_contains", "a.b")["c"].tolist() == ["axb", "price (USD)"]
+        assert apply_filter(df, "c", "not_contains", "(")["c"].tolist() == ["a.b", "axb"]
+
+    def test_filter_starts_with_case_insensitive_excludes_nan(self):
+        df = pd.DataFrame({"sku": ["INV-001", "inv-002", "ORD-003", "nan-test", None]})
+        result = apply_filter(df, "sku", "starts_with", "inv-")
+        assert result["sku"].tolist() == ["INV-001", "inv-002"]
+        # Missing values must not match "nan"
+        assert apply_filter(df, "sku", "starts_with", "nan")["sku"].tolist() == ["nan-test"]
+
+    def test_filter_starts_with_numeric_and_metacharacters(self):
+        df = pd.DataFrame({"num": [1234, 5678, 1299]})
+        assert apply_filter(df, "num", "starts_with", "12")["num"].tolist() == [1234, 1299]
+        meta_df = pd.DataFrame({"c": ["a.b.c", "axb.c", "(test)"]})
+        assert apply_filter(meta_df, "c", "starts_with", "a.b")["c"].tolist() == ["a.b.c"]
+        assert apply_filter(meta_df, "c", "starts_with", "(")["c"].tolist() == ["(test)"]
+
+    def test_filter_ends_with_case_insensitive_excludes_nan(self):
+        df = pd.DataFrame({"file": ["report.PDF", "notes.pdf", "image.png", "banana", None]})
+        result = apply_filter(df, "file", "ends_with", ".pdf")
+        assert result["file"].tolist() == ["report.PDF", "notes.pdf"]
+        assert apply_filter(df, "file", "ends_with", "nan")["file"].tolist() == []
+
+    def test_filter_ends_with_numeric_and_metacharacters(self):
+        df = pd.DataFrame({"num": [1234, 5634, 1299]})
+        assert apply_filter(df, "num", "ends_with", "34")["num"].tolist() == [1234, 5634]
+        meta_df = pd.DataFrame({"c": ["x.a.b", "x.axb", "test("]})
+        assert apply_filter(meta_df, "c", "ends_with", "a.b")["c"].tolist() == ["x.a.b"]
+        assert apply_filter(meta_df, "c", "ends_with", "(")["c"].tolist() == ["test("]
+
+    def test_filter_is_empty_and_is_not_empty(self):
+        df = pd.DataFrame({"city": ["Paris", None, "Rome", float("nan")]})
+        empty_res = apply_filter(df, "city", "is_empty", "")
+        assert len(empty_res) == 2
+        assert empty_res["city"].isna().all()
+
+        non_empty_res = apply_filter(df, "city", "is_not_empty")
+        assert non_empty_res["city"].tolist() == ["Paris", "Rome"]
+
+    def test_filter_new_operators_empty_result_returns_empty_frame(self):
+        df = pd.DataFrame({"city": ["Paris", "Rome"]})
+        for cond, val in (
+            ("not_contains", "r"),
+            ("starts_with", "Lon"),
+            ("ends_with", "xyz"),
+            ("is_empty", ""),
+        ):
+            res = apply_filter(df, "city", cond, val)
+            assert res.empty
+            assert list(res.columns) == ["city"]
+
+        all_nan = pd.DataFrame({"city": [None, None]})
+        res_not_empty = apply_filter(all_nan, "city", "is_not_empty", "")
+        assert res_not_empty.empty
+        assert list(res_not_empty.columns) == ["city"]
+
 
 class TestSort:
     def test_sort_ascending(self, sample_df):

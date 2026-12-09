@@ -18,7 +18,14 @@ const CONDITIONS = [
   { value: ">=", label: ">=" },
   { value: "<=", label: "<=" },
   { value: "contains", label: "contains" },
+  { value: "not_contains", label: "does not contain" },
+  { value: "starts_with", label: "starts with" },
+  { value: "ends_with", label: "ends with" },
+  { value: "is_empty", label: "is empty" },
+  { value: "is_not_empty", label: "is not empty" },
 ];
+
+const NO_VALUE_CONDITIONS = new Set(["is_empty", "is_not_empty"]);
 
 const FilterForm = ({ projectId, onClose, onCapture }: TransformFormProps) => {
   const [filterParams, setFilterParams] = useState({
@@ -34,6 +41,8 @@ const FilterForm = ({ projectId, onClose, onCapture }: TransformFormProps) => {
     handleError,
     onClose,
   });
+
+  const isValueDisabled = NO_VALUE_CONDITIONS.has(filterParams.condition);
 
   const handleInputChange = (e: ChangeEvent<HTMLInputElement>) => {
     setFilterParams({
@@ -55,7 +64,10 @@ const FilterForm = ({ projectId, onClose, onCapture }: TransformFormProps) => {
     try {
       const payload = {
         operation_type: FILTER,
-        parameters: filterParams,
+        parameters: {
+          ...filterParams,
+          value: isValueDisabled ? "" : filterParams.value,
+        },
       };
       if (captureStep(onCapture, payload)) return;
 
@@ -110,7 +122,13 @@ const FilterForm = ({ projectId, onClose, onCapture }: TransformFormProps) => {
           <label className="block mb-1 text-sm font-medium text-foreground">Condition:</label>
           <Select
             value={filterParams.condition}
-            onChange={(value) => setFilterParams((p) => ({ ...p, condition: value }))}
+            onChange={(value) =>
+              setFilterParams((p) => ({
+                ...p,
+                condition: value,
+                value: NO_VALUE_CONDITIONS.has(value) ? "" : p.value,
+              }))
+            }
             options={CONDITIONS}
           />
         </div>
@@ -120,10 +138,11 @@ const FilterForm = ({ projectId, onClose, onCapture }: TransformFormProps) => {
             type="text"
             name="value"
             data-testid="filter-value"
-            value={filterParams.value}
+            value={isValueDisabled ? "" : filterParams.value}
             onChange={handleInputChange}
-            className="border border-app-border rounded-md px-3 py-2 w-full bg-surface text-foreground focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:outline-none"
-            required
+            disabled={isValueDisabled}
+            className="border border-app-border rounded-md px-3 py-2 w-full bg-surface text-foreground focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
+            required={!isValueDisabled}
           />
         </div>
         <div className="flex justify-between">

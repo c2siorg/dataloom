@@ -15,7 +15,13 @@ class FilterParameters(BaseModel):
 
     column: str
     condition: FilterCondition
-    value: str
+    value: str = ""
+
+    @model_validator(mode="after")
+    def validate_value_for_condition(self):
+        if self.condition not in (FilterCondition.IS_EMPTY, FilterCondition.IS_NOT_EMPTY) and not self.value:
+            raise ValueError(f"value is required for filter condition '{self.condition.value}'")
+        return self
 
 
 class SortCriterion(BaseModel):

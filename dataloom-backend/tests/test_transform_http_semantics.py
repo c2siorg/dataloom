@@ -511,6 +511,25 @@ def test_transform_drop_duplicate_keep_true_returns_422(client, project_id):
     assert response.status_code == 422
 
 
+@pytest.mark.parametrize("condition", ["is_empty", "is_not_empty"])
+def test_transform_filter_empty_checks_without_value_succeed(client, project_id, condition):
+    response = client.post(
+        f"/projects/{project_id}/transform",
+        json={"operation_type": "filter", "parameters": {"column": "name", "condition": condition}},
+    )
+
+    assert response.status_code == 200
+
+
+def test_transform_filter_starts_with_without_value_returns_422(client, project_id):
+    response = client.post(
+        f"/projects/{project_id}/transform",
+        json={"operation_type": "filter", "parameters": {"column": "name", "condition": "starts_with"}},
+    )
+
+    assert response.status_code == 422
+
+
 @pytest.mark.parametrize("keep", ["first", "last", False])
 def test_transform_drop_duplicate_valid_keep_succeeds(client, project_id, keep):
     response = client.post(

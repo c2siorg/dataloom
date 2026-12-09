@@ -459,4 +459,65 @@ describe("FilterForm", () => {
       );
     });
   });
+
+  it("renders all five new filter condition options", () => {
+    renderForm();
+
+    const conditionSelect = screen.getByLabelText("Condition");
+    const options = Array.from(conditionSelect.querySelectorAll("option")).map((opt) => ({
+      value: opt.getAttribute("value"),
+      label: opt.textContent,
+    }));
+
+    expect(options).toEqual(
+      expect.arrayContaining([
+        { value: "not_contains", label: "does not contain" },
+        { value: "starts_with", label: "starts with" },
+        { value: "ends_with", label: "ends with" },
+        { value: "is_empty", label: "is empty" },
+        { value: "is_not_empty", label: "is not empty" },
+      ]),
+    );
+  });
+
+  it("disables the value input and sends empty value for is_empty and is_not_empty", async () => {
+    const user = userEvent.setup();
+
+    renderForm();
+
+    await user.selectOptions(screen.getByLabelText("Column"), "amount");
+    await user.type(screen.getByTestId("filter-value"), "abc");
+
+    await user.selectOptions(screen.getByLabelText("Condition"), "is_empty");
+    const valueInput = screen.getByTestId("filter-value");
+    expect(valueInput).toBeDisabled();
+    expect(valueInput).toHaveValue("");
+
+    await user.click(screen.getByRole("button", { name: "Apply Filter" }));
+
+    await waitFor(() => {
+      expect(transformProject).toHaveBeenCalledWith(
+        "project-123",
+        {
+          operation_type: FILTER,
+          parameters: {
+            column: "amount",
+            condition: "is_empty",
+            value: "",
+          },
+        },
+        {
+          preview: true,
+          page: 1,
+          pageSize: 50,
+        },
+      );
+    });
+
+    await user.selectOptions(screen.getByLabelText("Condition"), "is_not_empty");
+    expect(screen.getByTestId("filter-value")).toBeDisabled();
+
+    await user.selectOptions(screen.getByLabelText("Condition"), "starts_with");
+    expect(screen.getByTestId("filter-value")).not.toBeDisabled();
+  });
 });
