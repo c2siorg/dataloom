@@ -382,6 +382,18 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
         ),
         reusable=True,
     ),
+    OperationType.extractDatePart: TransformationSpec(
+        func="extract_date_part",
+        label="Extract datetime component",
+        params_field="extract_date_part_params",
+        missing_error="Extract date part parameters required",
+        build_args=lambda d: (
+            d["extract_date_part_params"]["column"],
+            d["extract_date_part_params"]["component"],
+            d["extract_date_part_params"].get("output_column"),
+        ),
+        reusable=True,
+    ),
 }
 
 # Fail loudly at import if a new OperationType is added without a registry entry,
