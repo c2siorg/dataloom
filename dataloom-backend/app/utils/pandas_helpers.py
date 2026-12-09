@@ -341,6 +341,45 @@ def _looks_like_datetime(value: str) -> bool:
     return any(pattern.fullmatch(normalized) for pattern in _DATE_LIKE_PATTERNS)
 
 
+def _is_year_first_date(value) -> bool:
+    """Return whether a value is a year-first date such as ``2024-02-03``.
+
+    pandas applies ``dayfirst`` to these as well and reads ``2024-02-03`` as
+    2 March, but a date that starts with the year is always year-month-day.
+    """
+    return isinstance(value, str) and _DATE_LIKE_PATTERNS[0].fullmatch(value.strip()) is not None
+
+
+def _to_datetime_mixed(values: pd.Series, dayfirst: bool, **kwargs) -> pd.Series:
+    """Parse mixed-format date strings under one day/month convention.
+
+    ``dayfirst`` only decides between DD/MM and MM/DD. Year-first values are
+    parsed year-month-day even in a day-first column.
+
+    Args:
+        values: Stripped date strings.
+        dayfirst: Whether numeric DD/MM vs MM/DD dates are day-first.
+        **kwargs: Passed on to ``pd.to_datetime`` (e.g. ``utc=True``).
+
+    Returns:
+        The parsed Series, with unparseable values as NaT.
+
+    Raises:
+        ValueError: As ``pd.to_datetime``, e.g. for mixed UTC offsets without
+        ``utc=True``.
+    """
+    converted = pd.to_datetime(values, format="mixed", dayfirst=dayfirst, errors="coerce", **kwargs)
+
+    if dayfirst:
+        year_first = values.map(_is_year_first_date).astype(bool)
+        if year_first.any():
+            converted.loc[year_first] = pd.to_datetime(
+                values[year_first], format="mixed", dayfirst=False, errors="coerce", **kwargs
+            )
+
+    return converted
+
+
 def parse_datetime_column(series: pd.Series) -> pd.Series:
     """Parse a string column to datetime under a single inferred convention.
 
@@ -384,7 +423,7 @@ def parse_datetime_column(series: pd.Series) -> pd.Series:
     normalized = series.map(lambda value: value.strip() if isinstance(value, str) else value)
 
     try:
-        return pd.to_datetime(normalized, format="mixed", dayfirst=dayfirst, errors="coerce")
+        return _to_datetime_mixed(normalized, dayfirst)
     except ValueError:
         # Mixed UTC offsets ('Z' alongside '+02:00' rows) make pandas raise
         # instead of honoring errors="coerce".  Parse each value individually
@@ -394,7 +433,7 @@ def parse_datetime_column(series: pd.Series) -> pd.Series:
             if not isinstance(value, str) or not value.strip():
                 return pd.NaT
             try:
-                ts = pd.to_datetime(value.strip(), dayfirst=dayfirst)
+                ts = pd.to_datetime(value.strip(), dayfirst=dayfirst and not _is_year_first_date(value))
                 return ts.tz_localize(None) if ts.tzinfo is not None else ts
             except (ValueError, TypeError):
                 return pd.NaT
@@ -572,25 +611,14 @@ def _infer_datetime_columns(df: pd.DataFrame) -> pd.DataFrame:
         normalized_column = df[col].map(lambda value: value.strip() if isinstance(value, str) else value)
 
         try:
-            converted = pd.to_datetime(
-                normalized_column,
-                format="mixed",
-                dayfirst=dayfirst,
-                errors="coerce",
-            )
+            converted = _to_datetime_mixed(normalized_column, dayfirst)
         except ValueError:
             # Mixed UTC offsets ('Z' alongside '+02:00' rows) make pandas
             # raise instead of honoring errors="coerce". Normalize to UTC
             # so the column still parses instead of taking the whole read
             # path down (read_table_safe has no other error boundary here).
             try:
-                converted = pd.to_datetime(
-                    normalized_column,
-                    format="mixed",
-                    dayfirst=dayfirst,
-                    errors="coerce",
-                    utc=True,
-                )
+                converted = _to_datetime_mixed(normalized_column, dayfirst, utc=True)
             except ValueError:
                 # Datetime inference is best effort. A column that still cannot
                 # be parsed must remain unchanged rather than making the entire
