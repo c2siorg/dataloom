@@ -277,6 +277,11 @@ _DATE_LIKE_PATTERNS = (
 
 _AMBIGUOUS_NUMERIC_DATE = re.compile(r"(\d{1,2})([./-])(\d{1,2})\2\d{4}")
 
+# Index in _DATE_LIKE_PATTERNS of the DD-MM-YYYY / MM-DD-YYYY pattern. Every
+# value _AMBIGUOUS_NUMERIC_DATE matches also matches this pattern and no other,
+# so only values that matched it can tell day-first from month-first.
+_NUMERIC_DAY_MONTH_PATTERN = 1
+
 # Minimum share of a column's non-null values that must look like dates, and
 # must then parse, before the column is converted.
 _MIN_DATETIME_RATE = 0.8
@@ -321,6 +326,29 @@ def _infer_dayfirst(values: pd.Series) -> bool | None:
     return day_first
 
 
+def _date_like_pattern(value: str) -> int:
+    """Return the index of the first date pattern a string matches, or -1.
+
+    Bare years, numeric identifiers, short codes, and partial dates match no
+    pattern even when pandas could parse them.
+
+    Args:
+        value: String value to inspect.
+
+    Returns:
+        Index into ``_DATE_LIKE_PATTERNS``, or -1 if the value does not
+        resemble a complete date or datetime.
+    """
+    normalized = value.strip()
+
+    if normalized:
+        for index, pattern in enumerate(_DATE_LIKE_PATTERNS):
+            if pattern.fullmatch(normalized):
+                return index
+
+    return -1
+
+
 def _looks_like_datetime(value: str) -> bool:
     """Return whether a string has the structure of a complete date.
 
@@ -333,12 +361,7 @@ def _looks_like_datetime(value: str) -> bool:
     Returns:
         True if the value resembles a complete date or datetime.
     """
-    normalized = value.strip()
-
-    if not normalized:
-        return False
-
-    return any(pattern.fullmatch(normalized) for pattern in _DATE_LIKE_PATTERNS)
+    return _date_like_pattern(value) >= 0
 
 
 def parse_datetime_column(series: pd.Series) -> pd.Series:
@@ -529,8 +552,11 @@ def _infer_datetime_columns(df: pd.DataFrame) -> pd.DataFrame:
         if _sample_rules_out_datetime(non_null):
             continue
 
-        string_mask = non_null.map(lambda value: isinstance(value, str))
-        string_values = non_null[string_mask]
+        if pd.api.types.is_object_dtype(non_null.dtype):
+            string_values = non_null[non_null.map(lambda value: isinstance(value, str))]
+        else:
+            # A string dtype holds only strings once nulls are dropped.
+            string_values = non_null
 
         if string_values.empty:
             continue
@@ -551,18 +577,20 @@ def _infer_datetime_columns(df: pd.DataFrame) -> pd.DataFrame:
         mostly_unique = sample_exceeds_distinct(normalized_values, _MOSTLY_UNIQUE_SAMPLE_DISTINCT)
         counts = None if mostly_unique else normalized_values.value_counts(sort=False)
         if counts is not None and len(counts) * 2 <= len(normalized_values):
-            distinct_values = counts.index.to_series()
-            looks_like_date = distinct_values.map(_looks_like_datetime).to_numpy()
-            date_like_rate = counts.to_numpy()[looks_like_date].sum() / len(normalized_values)
-            dayfirst_candidates = distinct_values
+            candidates = counts.index.to_series()
+            matched_pattern = candidates.map(_date_like_pattern).to_numpy()
+            date_like_rate = counts.to_numpy()[matched_pattern >= 0].sum() / len(normalized_values)
         else:
-            date_like_rate = normalized_values.map(_looks_like_datetime).mean()
-            dayfirst_candidates = normalized_values
+            candidates = normalized_values
+            matched_pattern = candidates.map(_date_like_pattern).to_numpy()
+            date_like_rate = (matched_pattern >= 0).mean()
 
         if date_like_rate < _MIN_DATETIME_RATE:
             continue
 
-        dayfirst = _infer_dayfirst(dayfirst_candidates)
+        # Only values in DD-MM-YYYY shape can show the convention, so an ISO
+        # column skips the scan. The result is the same as scanning every value.
+        dayfirst = _infer_dayfirst(candidates[matched_pattern == _NUMERIC_DAY_MONTH_PATTERN])
 
         if dayfirst is None:
             # Mixes DD/MM and MM/DD conventions across rows — too ambiguous
