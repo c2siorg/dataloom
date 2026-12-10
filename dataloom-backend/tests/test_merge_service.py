@@ -498,3 +498,31 @@ class TestMergeSuffixValidation:
         result = merge_dataframes(left, right, left_on=["k"], right_on=["k"], how="inner", suffixes=("_l", "_r"))
         assert not result.columns.duplicated().any()
         assert "v_l" in result.columns and "v_r" in result.columns
+
+
+class TestAnalyzeMergeJsonSafeSamples:
+    def test_analyze_merge_datetime_timedelta_inf_keys_are_json_serializable(self):
+        import json
+
+        left = pd.DataFrame(
+            {
+                "dt": pd.to_datetime(["2024-01-01", "2024-01-02"]),
+                "td": pd.to_timedelta(["1D", "2D"]),
+                "num": [1.0, float("inf")],
+            }
+        )
+        right = pd.DataFrame(
+            {
+                "dt": pd.to_datetime(["2024-01-01", "2024-01-03"]),
+                "td": pd.to_timedelta(["1D", "3D"]),
+                "num": [1.0, float("-inf")],
+            }
+        )
+
+        for col in ("dt", "td", "num"):
+            result = analyze_merge(left, right, [col], [col], "inner")
+            # Must be strictly JSON-serializable without allow_nan=True
+            dumped = json.dumps(result, allow_nan=False)
+            assert isinstance(dumped, str)
+            assert len(result["sample_unmatched_left_keys"]) == 1
+            assert len(result["sample_unmatched_right_keys"]) == 1
