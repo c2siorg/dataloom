@@ -19,6 +19,7 @@ from app import models
 from app.api.endpoints import projects as projects_endpoint
 from app.config import get_settings
 from app.services import project_service
+from app.services.working_copy_service import committed_working_path
 from app.utils import pandas_helpers
 from tests.conftest import TEST_USER_PASSWORD
 
@@ -116,7 +117,7 @@ def _log_types(client, project_id: str) -> list[str]:
 
 def _working_copy(db, project_id: str) -> Path:
     project = db.query(models.Project).filter(models.Project.project_id == uuid.UUID(project_id)).one()
-    return Path(project.file_path)
+    return Path(committed_working_path(project))
 
 
 def _snapshot_dir(project_id: str) -> Path:
@@ -152,15 +153,14 @@ def _fail_next_commit(monkeypatch, db, error: Exception) -> None:
 class TestUndo:
     def test_undo_restores_the_exact_pre_step_bytes(self, client, db):
         project_id = _upload(client)
-        working_copy = _working_copy(db, project_id)
         _transform(client, project_id, SORT_BY_AGE)
-        before = working_copy.read_bytes()
+        before = _working_copy(db, project_id).read_bytes()
 
         _transform(client, project_id, FILTER_AGE_OVER_26)
         response = _undo(client, project_id)
 
         assert response.status_code == 200, response.text
-        assert working_copy.read_bytes() == before
+        assert _working_copy(db, project_id).read_bytes() == before
         assert response.json()["rows"] == _rows(client, project_id)
         assert _log_types(client, project_id) == ["sort"]
 
@@ -168,14 +168,13 @@ class TestUndo:
     def test_undo_and_redo_keep_the_working_copy_mode(self, client, db):
         """Restoring swaps a temp file in, and temp files are created 0600."""
         project_id = _upload(client)
-        working_copy = _working_copy(db, project_id)
-        mode = stat.S_IMODE(working_copy.stat().st_mode)
+        mode = stat.S_IMODE(_working_copy(db, project_id).stat().st_mode)
         _transform(client, project_id, SORT_BY_AGE)
 
         assert _undo(client, project_id).status_code == 200
-        assert stat.S_IMODE(working_copy.stat().st_mode) == mode
+        assert stat.S_IMODE(_working_copy(db, project_id).stat().st_mode) == mode
         assert _redo(client, project_id).status_code == 200
-        assert stat.S_IMODE(working_copy.stat().st_mode) == mode
+        assert stat.S_IMODE(_working_copy(db, project_id).stat().st_mode) == mode
 
     def test_undo_returns_the_data_the_user_had(self, client):
         """Regression: replay re-ran the sort on the pre-edit text column, so
@@ -195,16 +194,15 @@ class TestUndo:
     def test_undo_never_crosses_a_save(self, client, db):
         """Regression: undo deleted a saved row, changing what its checkpoint restores."""
         project_id = _upload(client, b"name,age\nAlice,30\nBob,25\nCharlie,35\n")
-        working_copy = _working_copy(db, project_id)
         _transform(client, project_id, FILTER_AGE_OVER_26)
         assert client.post(f"/projects/{project_id}/save", params={"commit_message": "only >26"}).status_code == 200
-        saved = working_copy.read_bytes()
+        saved = _working_copy(db, project_id).read_bytes()
 
         response = _undo(client, project_id)
 
         assert response.status_code == 404
         assert response.json()["detail"] == "No transformations to undo"
-        assert working_copy.read_bytes() == saved
+        assert _working_copy(db, project_id).read_bytes() == saved
         checkpoint_id = client.get(f"/logs/checkpoints/{project_id}").json()[0]["id"]
         reverted = client.post(f"/projects/{project_id}/revert", params={"checkpoint_id": checkpoint_id})
         assert reverted.json()["total_rows"] == 2
@@ -212,7 +210,6 @@ class TestUndo:
     def test_pipeline_run_is_undone_and_redone_as_one_step(self, client, db):
         """Regression: one undo left the Run's first step applied."""
         project_id = _upload(client)
-        working_copy = _working_copy(db, project_id)
         pipeline = client.post(
             "/pipelines",
             json={
@@ -225,18 +222,18 @@ class TestUndo:
             },
         )
         assert pipeline.status_code == 200, pipeline.text
-        before_run = working_copy.read_bytes()
+        before_run = _working_copy(db, project_id).read_bytes()
         applied = client.post(f"/pipelines/{pipeline.json()['id']}/apply", json={"project_id": project_id})
         assert applied.status_code == 200, applied.text
-        after_run = working_copy.read_bytes()
+        after_run = _working_copy(db, project_id).read_bytes()
         assert _log_types(client, project_id) == ["filter", "sort"]
 
         assert _undo(client, project_id).status_code == 200
-        assert working_copy.read_bytes() == before_run
+        assert _working_copy(db, project_id).read_bytes() == before_run
         assert _log_types(client, project_id) == []
 
         assert _redo(client, project_id).status_code == 200
-        assert working_copy.read_bytes() == after_run
+        assert _working_copy(db, project_id).read_bytes() == after_run
         assert _log_types(client, project_id) == ["filter", "sort"]
 
     def test_nothing_to_undo_is_404(self, client):
@@ -251,47 +248,44 @@ class TestUndo:
 class TestRedo:
     def test_redo_restores_the_exact_post_step_bytes(self, client, db):
         project_id = _upload(client)
-        working_copy = _working_copy(db, project_id)
         _transform(client, project_id, FILTER_AGE_OVER_26)
-        after = working_copy.read_bytes()
+        after = _working_copy(db, project_id).read_bytes()
         _undo(client, project_id)
 
         response = _redo(client, project_id)
 
         assert response.status_code == 200, response.text
-        assert working_copy.read_bytes() == after
+        assert _working_copy(db, project_id).read_bytes() == after
         assert response.json()["rows"] == _rows(client, project_id)
         assert _log_types(client, project_id) == ["filter"]
 
     def test_undo_redo_undo_round_trips(self, client, db):
         project_id = _upload(client)
-        working_copy = _working_copy(db, project_id)
-        before = working_copy.read_bytes()
+        before = _working_copy(db, project_id).read_bytes()
         _transform(client, project_id, SORT_BY_AGE)
-        after = working_copy.read_bytes()
+        after = _working_copy(db, project_id).read_bytes()
 
         for expected in (before, after, before, after, before):
             response = _undo(client, project_id) if expected == before else _redo(client, project_id)
             assert response.status_code == 200, response.text
-            assert working_copy.read_bytes() == expected
+            assert _working_copy(db, project_id).read_bytes() == expected
 
     def test_redo_is_last_undone_first(self, client, db):
         project_id = _upload(client)
-        working_copy = _working_copy(db, project_id)
-        states = [working_copy.read_bytes()]
+        states = [_working_copy(db, project_id).read_bytes()]
         for payload in (SORT_BY_AGE, FILTER_AGE_OVER_26, SORT_BY_NAME_DESC):
             _transform(client, project_id, payload)
-            states.append(working_copy.read_bytes())
+            states.append(_working_copy(db, project_id).read_bytes())
 
         for _ in range(3):
             assert _undo(client, project_id).status_code == 200
-        assert working_copy.read_bytes() == states[0]
+        assert _working_copy(db, project_id).read_bytes() == states[0]
 
         for expected, log_types in zip(
             states[1:], (["sort"], ["sort", "filter"], ["sort", "filter", "sort"]), strict=True
         ):
             assert _redo(client, project_id).status_code == 200
-            assert working_copy.read_bytes() == expected
+            assert _working_copy(db, project_id).read_bytes() == expected
             assert _log_types(client, project_id) == log_types
         assert _redo(client, project_id).status_code == 404
 
@@ -368,21 +362,27 @@ class TestSaveRevertDeleteClearHistory:
         assert _steps(db, project_id) == []
         assert _snapshot_files(project_id) == []
 
-    def test_delete_project_removes_its_snapshots(self, client, db):
+    def test_delete_project_removes_its_snapshots_and_working_versions(self, client, db):
         project_id = self._with_undo_and_redo(client)
+        versions = _working_copy(db, project_id).parent
+        assert versions.name == project_id
 
         assert client.delete(f"/projects/{project_id}").status_code == 200
 
         assert not _snapshot_dir(project_id).exists()
+        assert not versions.exists()
         assert _steps(db, project_id) == []
 
-    def test_delete_account_removes_its_snapshots(self, client, db):
+    def test_delete_account_removes_its_snapshots_and_working_versions(self, client, db):
         project_id = self._with_undo_and_redo(client)
+        versions = _working_copy(db, project_id).parent
+        assert versions.name == project_id
 
         response = client.request("DELETE", "/auth/me", json={"password": TEST_USER_PASSWORD})
 
         assert response.status_code == 200, response.text
         assert not _snapshot_dir(project_id).exists()
+        assert not versions.exists()
         assert db.query(models.UndoStep).count() == 0
 
     def test_reset_restores_original_data_and_clears_history(self, client, db):
@@ -469,7 +469,7 @@ class TestSaveRevertDeleteClearHistory:
         project = db.query(models.Project).filter(models.Project.project_id == uuid.UUID(project_id)).first()
         assert project is not None
 
-        working_path = project.file_path
+        working_path = committed_working_path(project)
         working_contents_before = Path(working_path).read_bytes()
 
         with (
@@ -500,21 +500,20 @@ class TestRetention:
     def test_snapshots_past_the_limit_are_evicted_and_undo_replays(self, client, db, snapshot_limit, replay_calls):
         snapshot_limit(2)
         project_id = _upload(client)
-        working_copy = _working_copy(db, project_id)
         rows = [_rows(client, project_id)]
-        states = [working_copy.read_bytes()]
+        states = [_working_copy(db, project_id).read_bytes()]
         for payload in (SORT_BY_AGE, FILTER_AGE_OVER_26, SORT_BY_NAME_DESC):
             _transform(client, project_id, payload)
             rows.append(_rows(client, project_id))
-            states.append(working_copy.read_bytes())
+            states.append(_working_copy(db, project_id).read_bytes())
             assert len(_snapshot_files(project_id)) <= 2
 
         assert [step.before_path is not None for step in _steps(db, project_id)] == [False, True, True]
 
         assert _undo(client, project_id).status_code == 200
-        assert working_copy.read_bytes() == states[2]
+        assert _working_copy(db, project_id).read_bytes() == states[2]
         assert _undo(client, project_id).status_code == 200
-        assert working_copy.read_bytes() == states[1]
+        assert _working_copy(db, project_id).read_bytes() == states[1]
         assert replay_calls == []
 
         third = _undo(client, project_id)
@@ -527,11 +526,10 @@ class TestRetention:
     def test_zero_limit_replays_every_undo_and_still_redoes(self, client, db, snapshot_limit, replay_calls):
         snapshot_limit(0)
         project_id = _upload(client)
-        working_copy = _working_copy(db, project_id)
         original_rows = _rows(client, project_id)
         _transform(client, project_id, SORT_BY_AGE)
         _transform(client, project_id, FILTER_AGE_OVER_26)
-        filtered = working_copy.read_bytes()
+        filtered = _working_copy(db, project_id).read_bytes()
         filtered_rows = _rows(client, project_id)
         assert _snapshot_files(project_id) == []
 
@@ -542,7 +540,7 @@ class TestRetention:
 
         assert _redo(client, project_id).status_code == 200
         assert _redo(client, project_id).status_code == 200
-        assert working_copy.read_bytes() == filtered
+        assert _working_copy(db, project_id).read_bytes() == filtered
         assert _rows(client, project_id) == filtered_rows
         assert _log_types(client, project_id) == ["sort", "filter"]
         # Redone steps are done again, and a zero limit keeps no pre-change snapshot for them.
@@ -552,10 +550,9 @@ class TestRetention:
 class TestLegacyRows:
     def test_row_logged_before_undo_steps_is_undone_by_replay_and_redoable(self, client, db, replay_calls):
         project_id = _upload(client)
-        working_copy = _working_copy(db, project_id)
         original_rows = _rows(client, project_id)
         _transform(client, project_id, FILTER_AGE_OVER_26)
-        filtered = working_copy.read_bytes()
+        filtered = _working_copy(db, project_id).read_bytes()
         # Strip the step so the row looks like one logged before this feature shipped.
         db.query(models.ProjectChangeLog).update({"undo_step_id": None})
         db.query(models.UndoStep).delete()
@@ -572,7 +569,7 @@ class TestLegacyRows:
         assert _state(client, project_id) == {"can_undo": False, "can_redo": True}
 
         assert _redo(client, project_id).status_code == 200
-        assert working_copy.read_bytes() == filtered
+        assert _working_copy(db, project_id).read_bytes() == filtered
         assert _log_types(client, project_id) == ["filter"]
         assert _undo(client, project_id).status_code == 200
         assert len(replay_calls) == 1
@@ -610,17 +607,16 @@ class TestFailures:
     def test_failed_write_during_transform(self, client, db, monkeypatch):
         project_id = self._with_redo_stack(client)
         before = self._snapshot_state(client, db, project_id)
-        working_copy = _working_copy(db, project_id)
 
-        def torn_write(*args, **kwargs):
-            working_copy.write_text("")
-            raise HTTPException(status_code=500, detail=f"Error saving file: {working_copy}")
+        def torn_write(_frame, candidate):
+            candidate.write_text("")
+            raise HTTPException(status_code=500, detail=f"Error saving file: {candidate}")
 
         monkeypatch.setattr(project_service, "save_table_safe", torn_write)
         response = client.post(f"/projects/{project_id}/transform", json=DELETE_FIRST_ROW)
 
         assert response.status_code == 500
-        assert str(working_copy) not in response.text
+        assert "working-versions" not in response.text
         assert self._snapshot_state(client, db, project_id) == before
 
     def test_failed_commit_during_snapshot_undo(self, client, db, monkeypatch):
@@ -651,10 +647,9 @@ class TestFailures:
         snapshot_limit(0)
         project_id = self._with_redo_stack(client)
         before = self._snapshot_state(client, db, project_id)
-        working_copy = _working_copy(db, project_id)
 
-        def torn_write(*args, **kwargs):
-            working_copy.write_text("")
+        def torn_write(_frame, candidate):
+            candidate.write_text("")
             raise HTTPException(status_code=500, detail="Error saving file")
 
         monkeypatch.setattr(projects_endpoint, "save_table_safe", torn_write)
