@@ -375,3 +375,17 @@ class TestPipelineAndHttpLifecycle:
         res_oh = encode_categorical(df, column="mixed", method="one_hot")
         assert "mixed_1" in res_oh.columns
         assert "mixed_a" in res_oh.columns
+
+
+class TestOneHotNonStringColumns:
+    def test_one_hot_numeric_column_produces_ones_and_zeros(self):
+        df = pd.DataFrame({"c": [1, 2, 1]})
+        result = encode_categorical(df, "c", method="one_hot")
+        assert result["c_1"].tolist() == [1, 0, 1]
+        assert result["c_2"].tolist() == [0, 1, 0]
+
+    def test_one_hot_boolean_column_produces_ones_and_zeros(self):
+        df = pd.DataFrame({"b": [True, False, True]})
+        result = encode_categorical(df, "b", method="one_hot")
+        assert result["b_False"].tolist() == [0, 1, 0]
+        assert result["b_True"].tolist() == [1, 0, 1]

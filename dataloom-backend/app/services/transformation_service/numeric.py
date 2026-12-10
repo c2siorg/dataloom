@@ -491,8 +491,8 @@ def encode_categorical(
             raise TransformationError(f"Cannot use drop_first=True on column '{column}' with only 1 unique category.")
 
         prefix_str = prefix.strip() if prefix and prefix.strip() else column
-        str_distinct = [str(cat) for cat in distinct_categories]
-        categories_to_encode = str_distinct[1:] if drop_first else str_distinct
+        raw_categories = distinct_categories[1:] if drop_first else distinct_categories
+        categories_to_encode = [str(cat) for cat in raw_categories]
 
         dummy_col_names = [f"{prefix_str}_{cat}" for cat in categories_to_encode]
         collisions = [
@@ -510,10 +510,10 @@ def encode_categorical(
         left = df.iloc[:, :col_pos]
         right = df.iloc[:, col_pos + 1 :]
         dummy_dict = {
-            f"{prefix_str}_{cat}": (
-                ((series.astype(str) == str(cat)) if use_string_keys else (series == cat)) & series.notna()
+            f"{prefix_str}_{str_cat}": (
+                ((series.astype(str) == str_cat) if use_string_keys else (series == raw_cat)) & series.notna()
             ).astype(int)
-            for cat in categories_to_encode
+            for raw_cat, str_cat in zip(raw_categories, categories_to_encode, strict=True)
         }
         dummy_df = pd.DataFrame(dummy_dict, index=df.index)
         return pd.concat([left, dummy_df, right], axis=1)
