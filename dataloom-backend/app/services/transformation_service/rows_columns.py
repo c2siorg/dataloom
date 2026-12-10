@@ -17,6 +17,14 @@ from app.utils.security import QUERY_PARSE_ERROR_DETAIL, prepare_query_expressio
 logger = get_logger(__name__)
 
 
+def _contains_text(col: pd.Series) -> pd.Series:
+    """Text form of a column for ``contains``; whole-number floats lose the trailing ".0"."""
+    text = col.astype(str)
+    if pd.api.types.is_float_dtype(col):
+        text = text.str.replace(r"\.0$", "", regex=True)
+    return text
+
+
 def apply_filter(df: pd.DataFrame, column: str, condition: str, value: str) -> pd.DataFrame:
     """Filter DataFrame rows by a column condition.
 
@@ -94,7 +102,7 @@ def apply_filter(df: pd.DataFrame, column: str, condition: str, value: str) -> p
         "<": lambda col, val: df[col < val],
         ">=": lambda col, val: df[col >= val],
         "<=": lambda col, val: df[col <= val],
-        "contains": lambda col, val: df[col.astype(str).str.contains(val, na=False, case=False, regex=False)],
+        "contains": lambda col, val: df[_contains_text(col).str.contains(val, na=False, case=False, regex=False)],
     }
 
     condition_str = condition.value if hasattr(condition, "value") else str(condition)
