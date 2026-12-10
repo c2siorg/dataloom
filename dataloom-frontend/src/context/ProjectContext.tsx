@@ -264,6 +264,16 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       selectedProjectIdRef.current = id;
       refreshSequenceRef.current += 1;
       setLoading(false);
+      setColumns([]);
+      setRows([]);
+      setDtypes({});
+      setTotalRows(0);
+      setTotalPages(0);
+      setPage(1);
+      setError(null);
+      setIsPreviewMode(false);
+      setPreviewSnapshot(null);
+      setPendingTransform(null);
     }
     setProjectId(id);
     setProjectName(name || "");
