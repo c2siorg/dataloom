@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from app.services import dataset_comparison_service
 from app.services.dataset_comparison_service import compare_dataframes
 
 
@@ -316,6 +317,58 @@ class TestCompareDataframes:
         assert second_cell_page.total_row_pages == 1
         assert second_cell_page.rows == []
         assert len(second_cell_page.cells) == 1
+
+    def test_independent_page_windows_preserve_keyed_order(self):
+        checkpoint = pd.DataFrame({"id": [10, 20, 30, 40, 50], "value": [0, 0, None, 0, 0]})
+        current = pd.DataFrame({"value": ["x", "y", 9, True, "z", "w", "v"], "id": [60, 70, 40, 30, 80, 90, 50]})
+
+        pages = [
+            compare_dataframes(
+                checkpoint, current, row_page=row_page, cell_page=cell_page, page_size=2, match_column="id"
+            )
+            for row_page, cell_page in [(1, 2), (2, 1), (3, 3), (4, 4)]
+        ]
+
+        assert [[row["row"] for row in page.rows] for page in pages] == [[10, 20], [60, 70], [80, 90], []]
+        assert [[cell["row"] for cell in page.cells] for page in pages] == [[50], [40, 30], [], []]
+        assert [page.cells[0]["current_value"] for page in pages[:2]] == ["v", 9]
+        assert pages[1].cells[1]["checkpoint_value"] is None
+        assert pages[1].cells[1]["current_value"] is True
+        for page in pages:
+            assert page.summary == pages[0].summary
+            assert page.summary["affected_rows"] == 3
+            assert page.total_rows == 6
+            assert page.total_cells == 3
+            assert page.total_row_pages == 3
+            assert page.total_cell_pages == 2
+
+    def test_large_diff_only_serializes_requested_records(self, monkeypatch):
+        checkpoint = pd.DataFrame({"value": np.arange(1_000)})
+        current = pd.DataFrame({"value": np.arange(1, 2_001)})
+        serialized = []
+        json_value = dataset_comparison_service._json_value
+
+        def record_value(value):
+            serialized.append(value)
+            return json_value(value)
+
+        # Isolate response serialization from scalar normalization for equality.
+        monkeypatch.setattr(dataset_comparison_service, "_equal", lambda left, right: left == right)
+        monkeypatch.setattr(dataset_comparison_service, "_json_value", record_value)
+
+        result = compare_dataframes(checkpoint, current, row_page=4, cell_page=9, page_size=2)
+
+        assert result.total_rows == result.total_cells == 1_000
+        assert [row["row"] for row in result.rows] == [1_006, 1_007]
+        assert [cell["row"] for cell in result.cells] == [16, 17]
+        assert len(serialized) == 2 + 2 * 2
+
+    def test_unsupported_value_paired_with_null_is_rejected_off_page(self):
+        checkpoint = pd.DataFrame({"value": [1, None]})
+        current = pd.DataFrame({"value": [2, float("inf")]})
+
+        with pytest.raises(ValueError, match="finite JSON numbers"):
+            compare_dataframes(checkpoint, current, page_size=1)
 
     def test_invalid_pagination_values_raise(self):
         df = pd.DataFrame({"id": [1]})
