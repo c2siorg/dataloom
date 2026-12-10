@@ -87,13 +87,16 @@ def _run_pipeline(ctx: JobContext, session: Session, job: ClaimedJob) -> dict[st
     pipeline = session.get(models.Pipeline, params.pipeline_id)
     if pipeline is None:
         raise JobFailed("The pipeline was deleted before the Run started.")
+    project_id = project.project_id
     steps = pipeline_service.pipeline_steps(pipeline)
     ctx.set_total(len(steps))
     session.commit()
 
     # Same lock, same order as POST /pipelines/{id}/apply: read, replay and write
     # under one exclusive hold (see the comment there).
-    with project_write_lock(project.project_id):
+    with project_write_lock(project_id):
+        if session.get(models.Pipeline, params.pipeline_id) is None:
+            raise JobFailed("The pipeline was deleted before the Run started.")
         ctx.stage(READING_MESSAGE)
         df = read_project_df(project)
         result_df = pipeline_service.apply_pipeline_to_project(
@@ -103,6 +106,7 @@ def _run_pipeline(ctx: JobContext, session: Session, job: ClaimedJob) -> dict[st
             df,
             on_step=ctx.replay_hook,
             before_commit=_before_commit(ctx, session, project),
+            steps=steps,
         )
     return {"steps": len(steps), "rows": len(result_df), "columns": len(result_df.columns)}
 
