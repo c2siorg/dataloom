@@ -1455,6 +1455,23 @@ class TestCastDataType:
         assert result["age"].iloc[0] == "30"
         assert result["age"].iloc[1] == "25"
 
+    def test_cast_to_string_preserves_missing_values(self):
+        df = pd.DataFrame(
+            {
+                "obj": ["hello", None, np.nan],
+                "flt": [1.5, np.nan, 2.5],
+                "nullable_int": pd.Series([10, pd.NA, 30], dtype="Int64"),
+                "dt": pd.to_datetime(["2024-01-01", None, "2024-01-03"]),
+            }
+        )
+
+        for col in ("obj", "flt", "nullable_int", "dt"):
+            result = cast_data_type(df, col, "string")
+            assert isinstance(result[col].iloc[0], str)
+            assert pd.isna(result[col].iloc[1])
+
+        assert pd.isna(cast_data_type(df, "obj", "string")["obj"].iloc[2])
+
     def test_cast_to_integer(self):
         df = pd.DataFrame({"val": ["1", "2", None]})
         result = cast_data_type(df, "val", "integer")
