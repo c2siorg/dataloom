@@ -200,6 +200,16 @@ class TestAddFormulaColumn:
         with pytest.raises(TransformationError, match="overflows"):
             add_formula_column(df, "c", "a ** 1000")
 
+    def test_complex_result_rejected(self):
+        df = pd.DataFrame({"a": [1, 2, 3]})
+        with pytest.raises(TransformationError, match="complex"):
+            add_formula_column(df, "c", "(-1) ** 0.5")
+
+    def test_real_formula_still_allowed(self):
+        df = pd.DataFrame({"a": [1, 2, 3]})
+        result = add_formula_column(df, "c", "a ** 0.5")
+        assert result["c"].tolist() == [1.0, 2**0.5, 3**0.5]
+
     def test_multiplication_overflow_rejected(self):
         df = pd.DataFrame({"a": [1000000000, 2]})
         with pytest.raises(TransformationError, match="overflows"):
@@ -407,6 +417,14 @@ class TestFormulaColumnEndpoint:
         )
         assert response.status_code == 400
         assert "too large" in response.json()["detail"]
+
+    def test_complex_result_returns_400(self, client, project_id):
+        response = client.post(
+            f"/projects/{project_id}/transform?preview=true",
+            json=self._payload(name="c", expression="(-1) ** 0.5"),
+        )
+        assert response.status_code == 400
+        assert "complex" in response.json()["detail"]
 
     def test_unknown_column_returns_400(self, client, project_id):
         response = client.post(
