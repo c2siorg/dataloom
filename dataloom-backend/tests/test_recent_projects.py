@@ -189,3 +189,23 @@ class TestRecentProjectsMetadata:
         assert entry.row_count == 3
         assert entry.column_count == 1
         assert entry.file_size_bytes == path.stat().st_size
+
+
+def test_recent_stats_follow_committed_edit_and_undo(client, tmp_path):
+    path = tmp_path / "data.csv"
+    path.write_text("x,y\n1,a\n2,b\n3,c\n4,d\n")
+    pid = _upload(client, path, path.name)["project_id"]
+    before = _recent_entry(client, pid)
+    response = client.post(
+        f"/projects/{pid}/transform",
+        json={"operation_type": "filter", "parameters": {"column": "x", "condition": ">", "value": "2"}},
+    )
+    assert response.status_code == 200, response.text
+    edited = _recent_entry(client, pid)
+    assert edited["row_count"] == client.get(f"/projects/get/{pid}").json()["total_rows"] == 2
+    assert edited["file_size_bytes"] < before["file_size_bytes"]
+
+    assert client.post(f"/projects/{pid}/undo").status_code == 200
+    undone = _recent_entry(client, pid)
+    assert undone["row_count"] == client.get(f"/projects/get/{pid}").json()["total_rows"] == 4
+    assert undone["file_size_bytes"] == before["file_size_bytes"]
