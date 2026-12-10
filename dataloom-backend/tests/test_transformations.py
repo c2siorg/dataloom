@@ -160,6 +160,19 @@ class TestFilter:
         assert len(result) == 1
         assert result.iloc[0]["c"] == "a.b"
 
+    def test_filter_contains_float_column_with_missing_value(self):
+        """An empty cell makes the column float; 15 should still match as "15", not "15.0"."""
+        df = pd.DataFrame({"id": [1, 2, 3, 4], "qty": [15, 27, None, 33]})
+        assert len(apply_filter(df, "qty", "contains", "0")) == 0
+        assert len(apply_filter(df, "qty", "contains", ".")) == 0
+        result = apply_filter(df, "qty", "contains", "3")
+        assert result["id"].tolist() == [4]
+
+    def test_filter_contains_keeps_real_decimals(self):
+        df = pd.DataFrame({"price": [10.5, 20.0, None, 30.05]})
+        result = apply_filter(df, "price", "contains", ".")
+        assert result["price"].tolist() == [10.5, 30.05]
+
     def test_filter_invalid_condition(self, sample_df):
         with pytest.raises(TransformationError, match="Unsupported"):
             apply_filter(sample_df, "name", "invalid", "Alice")
