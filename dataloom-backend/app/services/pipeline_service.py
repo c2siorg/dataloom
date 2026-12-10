@@ -213,6 +213,7 @@ def apply_pipeline_to_project(
     *,
     on_step: StepHook | None = None,
     before_commit: Callable[[], None] | None = None,
+    steps: list[dict] | None = None,
 ) -> pd.DataFrame:
     """Replay a pipeline onto a project's working copy and log every step.
 
@@ -241,7 +242,7 @@ def apply_pipeline_to_project(
     Raises:
         TransformationError: If a step fails; nothing is written.
     """
-    steps = pipeline_steps(pipeline)
+    steps = steps if steps is not None else pipeline_steps(pipeline)
     result_df = apply_pipeline(df, steps, on_step)
     if before_commit is not None:
         before_commit()
