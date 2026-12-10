@@ -13,6 +13,7 @@ from app.api.dependencies import get_project_or_404
 from app.services import transformation_service as ts
 from app.services.job_service import ensure_no_active_exclusive_job
 from app.services.project_service import commit_undoable_change
+from app.services.working_copy_service import committed_working_path
 from app.utils.logging import get_logger
 from app.utils.pandas_helpers import dataframe_to_response, paginate_dataframe, read_table_safe
 from app.utils.project_locks import project_read_lock, project_write_lock
@@ -60,7 +61,7 @@ def transform_project(
 
     Routes to the appropriate internal handler based on operation_type.
 
-    A preview only reads ``project.file_path``, so it takes the shared read lock
+    A preview only reads the committed working copy, so it takes the shared read lock
     and stays concurrent with other previews; a real transform rewrites the file,
     needs the exclusive write lock, and answers 409 while a job is rewriting
     the project.
@@ -84,7 +85,7 @@ def _transform_project(
     operation_type = getattr(transformation_input, "operation_type", "<unknown>")
 
     try:
-        df = read_table_safe(project.file_path)
+        df = read_table_safe(committed_working_path(project))
 
         result_df = _dispatch_transform(df, transformation_input)
 

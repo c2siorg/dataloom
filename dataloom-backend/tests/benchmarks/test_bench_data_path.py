@@ -19,6 +19,7 @@ from app import models
 from app.config import get_settings
 from app.services import file_service, profiling_service, project_service, quality_service, transformation_service
 from app.services.transformation_service import apply_logged_transformation
+from app.services.working_copy_service import committed_working_path
 from app.utils import df_cache, pandas_helpers
 from app.utils.file_formats import get_format
 from app.utils.project_locks import project_write_lock
@@ -193,7 +194,7 @@ def _prepare_workflow(db: Session, owner_id: uuid.UUID, source_path: Path, uploa
 def _run_read_transform_snapshot_write(project: models.Project, db: Session) -> pd.DataFrame:
     """Exercise the real read, sort, byte snapshot, atomic write, and undo log."""
     with project_write_lock(project.project_id):
-        source = pandas_helpers.read_table_safe(Path(project.file_path))
+        source = pandas_helpers.read_table_safe(committed_working_path(project))
         result = transformation_service.apply_sort(source, "row_id", ascending=False)
         project_service.commit_undoable_change(
             db,
@@ -223,7 +224,7 @@ def test_read_transform_snapshot_write(benchmark, benchmark_dataset, db, test_us
         working_path = state.get("working_path")
         if project is not None:
             project_id = project.project_id
-            persisted = pandas_helpers.read_table_safe(Path(project.file_path), use_cache=False)
+            persisted = pandas_helpers.read_table_safe(committed_working_path(project), use_cache=False)
             assert len(persisted) == ROW_COUNT
             assert persisted.iloc[0]["row_id"] == ROW_COUNT - 1
             assert persisted.iloc[-1]["row_id"] == 0

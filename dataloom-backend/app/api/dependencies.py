@@ -11,6 +11,7 @@ from sqlmodel import Session
 from app import database, models
 from app.config import get_settings
 from app.services import auth_service
+from app.services.working_copy_service import committed_working_path
 from app.utils.logging import get_logger
 from app.utils.pandas_helpers import read_table_safe
 from app.utils.project_locks import project_read_lock
@@ -171,7 +172,7 @@ def read_project_df(project: models.Project) -> pd.DataFrame:
     Unlocked callers should use :func:`load_project_df` instead.
     """
     try:
-        return read_table_safe(project.file_path)
+        return read_table_safe(committed_working_path(project))
     except HTTPException as e:
         if e.status_code == 404:
             raise HTTPException(status_code=404, detail="Project data file not found") from e
@@ -182,9 +183,8 @@ def read_project_df(project: models.Project) -> pd.DataFrame:
 def load_project_df(project: models.Project) -> pd.DataFrame:
     """Read a project's working copy under the shared project read lock.
 
-    The lock keeps the read from landing mid-write while a save, transform,
-    revert, undo, append or pipeline run rewrites the file in place. It is
-    shared, so concurrent readers of the same project still overlap.
+    The lock keeps the chosen version on disk for the duration of the read.
+    Concurrent readers can hold the lock at the same time.
 
     Blocks the calling thread, so callers must be plain ``def`` path operations
     (run in FastAPI's threadpool) rather than ``async def`` ones. Shared by the

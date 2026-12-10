@@ -208,10 +208,13 @@ def execute_project_merge(
         return _format_project_response(project, merged_df, page=page, page_size=page_size)
 
     ensure_no_active_exclusive_job(db, project.project_id)
-    # Commit execution under project write lock
+    # Capture a distinct target under its read lock before taking the source
+    # lock, so neither file can be pruned while it is being read.
+    right_df = None if target_project.project_id == project.project_id else load_project_df(target_project)
     with project_write_lock(project.project_id):
         left_df = read_project_df(project)
-        right_df = read_project_df(target_project)
+        if right_df is None:
+            right_df = left_df
         try:
             merged_df = merge_dataframes(
                 left_df,
