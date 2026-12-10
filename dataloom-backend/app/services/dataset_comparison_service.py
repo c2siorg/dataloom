@@ -6,6 +6,7 @@ import json
 import math
 from dataclasses import dataclass
 from datetime import date, datetime
+from itertools import chain
 from numbers import Number
 from typing import Any
 
@@ -80,6 +81,10 @@ def _equal(left: Any, right: Any) -> bool:
     left_missing = _is_missing_scalar(left)
     right_missing = _is_missing_scalar(right)
     if left_missing or right_missing:
+        # A missing value opposite an unsupported value must still be rejected,
+        # even when that cell is outside the requested page.
+        if left_missing != right_missing:
+            _json_value(right if left_missing else left)
         return left_missing and right_missing
 
     left_json = _json_value(left)
@@ -148,6 +153,11 @@ def compare_dataframes(
     if page_size < 1:
         raise ValueError("page_size must be >= 1")
 
+    row_start = (row_page - 1) * page_size
+    row_end = row_start + page_size
+    cell_start = (cell_page - 1) * page_size
+    cell_end = cell_start + page_size
+
     checkpoint_columns = list(checkpoint_df.columns)
     current_columns = list(current_df.columns)
     if len(set(checkpoint_columns)) != len(checkpoint_columns) or len(set(current_columns)) != len(current_columns):
@@ -185,63 +195,56 @@ def compare_dataframes(
                 if key in positions:
                     raise ValueError(f"Match column '{match_column}' must contain unique values in both datasets")
                 positions[key] = index
-        checkpoint_keys = list(checkpoint_positions)
-        current_keys = list(current_positions)
-        removed_keys = [key for key in checkpoint_keys if key not in current_positions]
-        added_keys = [key for key in current_keys if key not in checkpoint_positions]
-        matched_keys = [key for key in current_keys if key in checkpoint_positions]
-        row_changes = [
-            {
-                "type": "removed",
-                "row": _json_value(checkpoint_match_values[checkpoint_positions[key]]),
-                "checkpoint_index": int(checkpoint_positions[key]),
-                "current_index": None,
-            }
-            for key in removed_keys
-        ]
-        row_changes.extend(
-            {
-                "type": "added",
-                "row": _json_value(current_match_values[current_positions[key]]),
-                "checkpoint_index": None,
-                "current_index": int(current_positions[key]),
-            }
-            for key in added_keys
-        )
-        pairs = [
+        removed_indices = [index for key, index in checkpoint_positions.items() if key not in current_positions]
+        added_indices = [index for key, index in current_positions.items() if key not in checkpoint_positions]
+        pairs = (
             (
                 checkpoint_positions[key],
-                current_positions[key],
-                _json_value(current_match_values[current_positions[key]]),
+                index,
+                _json_value(current_match_values[index]),
             )
-            for key in matched_keys
-        ]
+            for key, index in current_positions.items()
+            if key in checkpoint_positions
+        )
     else:
         strategy = "positional"
         common_length = min(len(checkpoint_df), len(current_df))
-        removed_keys = list(range(common_length, len(checkpoint_df)))
-        added_keys = list(range(common_length, len(current_df)))
-        row_changes = [
-            {
-                "type": "removed",
-                "row": int(index),
-                "checkpoint_index": int(index),
-                "current_index": None,
-            }
-            for index in removed_keys
-        ] + [
-            {
-                "type": "added",
-                "row": int(index),
-                "checkpoint_index": None,
-                "current_index": int(index),
-            }
-            for index in added_keys
-        ]
-        pairs = [(index, index, int(index)) for index in range(common_length)]
+        removed_indices = range(common_length, len(checkpoint_df))
+        added_indices = range(common_length, len(current_df))
+        checkpoint_match_values = range(len(checkpoint_df))
+        current_match_values = range(len(current_df))
+        pairs = ((index, index, index) for index in range(common_length))
+
+    # Removed rows come first. Translate the requested window into a slice
+    # within each group before building any response records.
+    removed_count = len(removed_indices)
+    row_changes = list(
+        chain(
+            (
+                {
+                    "type": "removed",
+                    "row": _json_value(checkpoint_match_values[index]),
+                    "checkpoint_index": index,
+                    "current_index": None,
+                }
+                for index in removed_indices[row_start:row_end]
+            ),
+            (
+                {
+                    "type": "added",
+                    "row": _json_value(current_match_values[index]),
+                    "checkpoint_index": None,
+                    "current_index": index,
+                }
+                for index in added_indices[max(0, row_start - removed_count) : max(0, row_end - removed_count)]
+            ),
+        )
+    )
 
     cell_changes: list[dict[str, Any]] = []
-    affected_rows: set[Any] = set()
+    total_cell_changes = 0
+    affected_row_count = 0
+    affected_identifiers: set[Any] = set()
     affected_columns: set[str] = set()
 
     # Convert each DataFrame to column arrays once.
@@ -249,11 +252,14 @@ def compare_dataframes(
     current_values = {column: current_df[column].to_numpy() for column in common_columns}
 
     for checkpoint_index, current_index, row_identifier in pairs:
+        row_changed = False
         for column in common_columns:
             before = checkpoint_values[column][checkpoint_index]
             after = current_values[column][current_index]
 
-            if not _equal(before, after):
+            if _equal(before, after):
+                continue
+            if cell_start <= total_cell_changes < cell_end:
                 cell_changes.append(
                     {
                         "row": row_identifier,
@@ -262,18 +268,19 @@ def compare_dataframes(
                         "current_value": _json_value(after),
                     }
                 )
-                affected_rows.add(row_identifier)
-                affected_columns.add(column)
+            total_cell_changes += 1
+            row_changed = True
+            affected_columns.add(column)
+        if row_changed:
+            if match_column is None:
+                affected_row_count += 1
+            else:
+                affected_identifiers.add(row_identifier)
 
-    total_row_changes = len(row_changes)
-    total_cell_changes = len(cell_changes)
+    total_row_changes = removed_count + len(added_indices)
 
     total_row_pages = max(1, (total_row_changes + page_size - 1) // page_size)
     total_cell_pages = max(1, (total_cell_changes + page_size - 1) // page_size)
-    row_start = (row_page - 1) * page_size
-    row_end = row_start + page_size
-    cell_start = (cell_page - 1) * page_size
-    cell_end = cell_start + page_size
 
     return ComparisonResult(
         summary={
@@ -281,10 +288,10 @@ def compare_dataframes(
             "current_rows": len(current_df),
             "checkpoint_columns": len(checkpoint_df.columns),
             "current_columns": len(current_df.columns),
-            "added_rows": len(added_keys),
-            "removed_rows": len(removed_keys),
+            "added_rows": len(added_indices),
+            "removed_rows": removed_count,
             "changed_cells": total_cell_changes,
-            "affected_rows": len(affected_rows),
+            "affected_rows": affected_row_count + len(affected_identifiers),
             "affected_columns": len(affected_columns),
         },
         columns={
@@ -292,8 +299,8 @@ def compare_dataframes(
             "removed": removed_columns,
             "dtype_changed": dtype_changed,
         },
-        rows=row_changes[row_start:row_end],
-        cells=cell_changes[cell_start:cell_end],
+        rows=row_changes,
+        cells=cell_changes,
         total_rows=total_row_changes,
         total_cells=total_cell_changes,
         row_page=row_page,

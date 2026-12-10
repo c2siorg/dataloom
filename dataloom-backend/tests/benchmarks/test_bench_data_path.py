@@ -18,6 +18,7 @@ from sqlmodel import Session
 from app import models
 from app.config import get_settings
 from app.services import file_service, profiling_service, project_service, quality_service, transformation_service
+from app.services.dataset_comparison_service import compare_dataframes
 from app.services.transformation_service import apply_logged_transformation
 from app.utils import df_cache, pandas_helpers
 from app.utils.file_formats import get_format
@@ -293,3 +294,14 @@ def test_assess_quality(benchmark, operations_frame):
     result = benchmark(quality_service.assess_quality, operations_frame.head(10_000))
 
     assert isinstance(result, dict)
+
+
+def test_dense_checkpoint_comparison(benchmark):
+    columns = 12
+    checkpoint = pd.DataFrame(np.arange(ROW_COUNT * columns).reshape(ROW_COUNT, columns))
+    current = checkpoint + 1
+
+    result = benchmark(compare_dataframes, checkpoint, current, cell_page=2)
+
+    assert result.total_cells == ROW_COUNT * columns
+    assert len(result.cells) == 50
