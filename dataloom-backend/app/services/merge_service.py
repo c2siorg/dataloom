@@ -300,12 +300,23 @@ def analyze_merge(
         )
 
     # Format sample keys for JSON serialization
+    def _format_scalar(x):
+        if pd.isna(x):
+            return None
+        if isinstance(x, np.generic):
+            x = x.item()
+        if isinstance(x, (pd.Timestamp, pd.Timedelta)):
+            return str(x)
+        if hasattr(x, "isoformat"):
+            return x.isoformat()
+        if isinstance(x, float) and not np.isfinite(x):
+            return str(x)
+        return x
+
     def _format_sample(k):
         if isinstance(k, tuple):
-            return [None if pd.isna(x) else (x.item() if isinstance(x, np.generic) else x) for x in k]
-        if pd.isna(k):
-            return None
-        return k.item() if isinstance(k, np.generic) else k
+            return [_format_scalar(x) for x in k]
+        return _format_scalar(k)
 
     warning = None
     if relationship == RelationshipType.MANY_TO_MANY:
