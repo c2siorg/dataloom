@@ -270,6 +270,7 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
         params_field="formula_col_params",
         missing_error="Formula column parameters required",
         build_args=lambda d: (d["formula_col_params"]["column_name"], d["formula_col_params"]["expression"]),
+        new_input_guard=True,
     ),
     OperationType.standardizeDates: TransformationSpec(
         func="standardize_dates",
