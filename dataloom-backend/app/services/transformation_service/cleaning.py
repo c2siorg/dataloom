@@ -311,7 +311,9 @@ def cast_data_type(df: pd.DataFrame, column: str, target_type: str) -> pd.DataFr
             )
 
         if target_type == "string":
-            df[column] = df[column].astype(str)
+            series = df[column]
+            # Preserve missing values as null rather than turning None/NaN/<NA>/NaT into strings.
+            df[column] = series.astype(str).astype(object).where(series.notna(), None)
         elif target_type in ("integer", "float"):
             coerced = pd.to_numeric(df[column], errors="coerce")
             # Nulls and blank strings stay null (the same contract as the
