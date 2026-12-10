@@ -593,3 +593,54 @@ class TestOutlierPipelineAndHttpSemantics:
         )
         assert res.status_code == 400, res.text
         assert "requires numeric data" in res.json()["detail"]
+
+
+class TestOutlierNonFiniteValues:
+    """inf/-inf must be rejected: zscore silently no-ops on them (mean=inf,
+    std=NaN, so no value is ever flagged) and percentile keeps inf while
+    dropping a finite row (its 0.99 quantile is inf itself)."""
+
+    @pytest.mark.parametrize("method", ["iqr", "zscore", "percentile"])
+    @pytest.mark.parametrize("action", ["clip", "drop", "set_null", "flag"])
+    def test_non_finite_values_rejected(self, method, action):
+        df = pd.DataFrame({"v": [1.0, 2.0, 3.0, 4.0, 100.0, float("inf")]})
+        with pytest.raises(TransformationError, match="non-finite"):
+            handle_outliers(df, column="v", method=method, action=action)
+
+    def test_negative_inf_rejected(self):
+        df = pd.DataFrame({"v": [1.0, 2.0, 3.0, 4.0, 100.0, float("-inf")]})
+        with pytest.raises(TransformationError, match="non-finite"):
+            handle_outliers(df, column="v", method="zscore", action="drop")
+
+    def test_nan_values_still_allowed(self):
+        df = pd.DataFrame({"v": [1.0, 2.0, 3.0, 4.0, 100.0, float("nan")]})
+        result = handle_outliers(df, column="v", method="zscore", action="drop")
+        assert len(result) == 6
+        assert result["v"].isna().sum() == 1
+
+    def test_http_non_finite_column_rejected(self, client, monkeypatch):
+        """HTTP: handleOutliers on a column holding inf returns 400 instead
+        of a silent 200 that leaves the inf row in place (zscore) or drops
+        the wrong row (percentile)."""
+        monkeypatch.setattr("os.fsync", lambda fd: None)
+        csv_data = "id,v\n1,1.0\n2,2.0\n3,3.0\n4,4.0\n5,100.0\n6,inf\n"
+        upload_res = client.post(
+            "/projects/upload",
+            files={"file": ("inf_test.csv", csv_data.encode("utf-8"), "text/csv")},
+            data={"projectName": "Non-finite Outlier Test", "projectDescription": "Test fixture"},
+        )
+        assert upload_res.status_code == 200
+        proj_id = upload_res.json()["project_id"]
+
+        payload = {
+            "operation_type": "handleOutliers",
+            "outlier_params": {"column": "v", "method": "zscore", "action": "drop"},
+        }
+        res = client.post(f"/projects/{proj_id}/transform", params={"preview": "true"}, json=payload)
+        assert res.status_code == 400, res.text
+        assert "non-finite" in res.json()["detail"]
+
+        # The project still loads with all 6 rows intact after the rejection.
+        get_res = client.get(f"/projects/get/{proj_id}")
+        assert get_res.status_code == 200, get_res.text
+        assert get_res.json()["total_rows"] == 6
