@@ -18,7 +18,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from app import database, models, schemas
-from app.api.dependencies import get_current_user, get_project_or_404, read_project_df
+from app.api.dependencies import get_current_user, get_project_or_404
 from app.config import get_settings
 from app.services import replay_service
 from app.services.file_service import (
@@ -49,11 +49,11 @@ from app.services.project_service import (
     mark_step_undone,
     rename_project,
     reset_project,
-    restore_after_failure,
     revert_project,
     search_projects,
     update_project,
 )
+from app.services.working_copy_service import committed_working_path, delete_working_versions, publish_working_copy
 from app.utils.file_formats import (
     SPREADSHEET_EXPORT_EXTENSIONS,
     TableWriteOptions,
@@ -164,7 +164,7 @@ def get_project_details(
     one empty page. Keep the ``pageSize`` query name for existing clients.
     """
     with project_read_lock(project.project_id):
-        df = read_table_safe(project.file_path)
+        df = read_table_safe(committed_working_path(project))
 
     response_df, pagination = paginate_dataframe(df, page, pageSize)
     resp = dataframe_to_response(response_df)
@@ -249,7 +249,8 @@ def save_project(
     ensure_no_active_exclusive_job(db, project_id)
     with project_write_lock(project_id):
         original_path = get_original_path(project.file_path)
-        if Path(project.file_path).resolve() == original_path.resolve():
+        working_path = committed_working_path(project)
+        if Path(working_path).resolve() == original_path.resolve():
             logger.error(
                 "Project working copy unexpectedly points at original file: id=%s working_copy=%s original=%s",
                 project_id,
@@ -261,7 +262,7 @@ def save_project(
                 detail=f"Project {project_id} working copy is misconfigured; please retry or contact support.",
             )
 
-        df = read_table_safe(project.file_path)
+        df = read_table_safe(working_path)
 
         # Staged here and committed by create_checkpoint, so a failed save
         # cannot leave a redo stack pointing past the saved state.
@@ -383,9 +384,9 @@ def export_project(
     try:
         with project_read_lock(project.project_id):
             if native:
-                shutil.copyfile(project.file_path, tmp_path)
+                shutil.copyfile(committed_working_path(project), tmp_path)
             else:
-                df = read_table_safe(project.file_path)
+                df = read_table_safe(committed_working_path(project))
         if not native:
             if sanitize:
                 df = sanitize_formula_cells(df)
@@ -413,38 +414,40 @@ def delete_project_endpoint(
     """
     project_id = project.project_id
     ensure_no_active_exclusive_job(db, project_id)
-    project_name = project.name
-    file_path = project.file_path
-    # Snapshot inventory paths before the rows are deleted with the project.
-    inventory_paths = [f.file_path for f in get_project_files(db, project_id)]
+    with project_write_lock(project_id):
+        project_name = project.name
+        file_path = project.file_path
+        # Snapshot inventory paths before the rows are deleted with the project.
+        inventory_paths = [f.file_path for f in get_project_files(db, project_id)]
 
-    logger.info("Delete project request: id=%s, name=%s, file_path=%s", project_id, project_name, file_path)
+        logger.info("Delete project request: id=%s, name=%s, file_path=%s", project_id, project_name, file_path)
 
-    try:
-        delete_project(db, project)
-    except SQLAlchemyError as e:
-        logger.exception("Delete project database failure: id=%s, name=%s", project_id, project_name)
-        raise HTTPException(status_code=500, detail="Failed to delete project records.") from e
-
-    try:
-        delete_project_files(file_path)
-    except OSError:
-        logger.exception(
-            "Project database record deleted, but file cleanup failed: id=%s, name=%s, file_path=%s",
-            project_id,
-            project_name,
-            file_path,
-        )
-
-    for inventory_path in inventory_paths:
         try:
-            Path(inventory_path).unlink()
-        except FileNotFoundError:
-            logger.warning("Inventory file already missing: %s", inventory_path)
-        except OSError:
-            logger.exception("Failed to delete inventory file: id=%s, path=%s", project_id, inventory_path)
+            delete_project(db, project)
+        except SQLAlchemyError as e:
+            logger.exception("Delete project database failure: id=%s, name=%s", project_id, project_name)
+            raise HTTPException(status_code=500, detail="Failed to delete project records.") from e
 
-    delete_project_snapshots(project_id)
+        try:
+            delete_project_files(file_path)
+        except OSError:
+            logger.exception(
+                "Project database record deleted, but file cleanup failed: id=%s, name=%s, file_path=%s",
+                project_id,
+                project_name,
+                file_path,
+            )
+
+        for inventory_path in inventory_paths:
+            try:
+                Path(inventory_path).unlink()
+            except FileNotFoundError:
+                logger.warning("Inventory file already missing: %s", inventory_path)
+            except OSError:
+                logger.exception("Failed to delete inventory file: id=%s, path=%s", project_id, inventory_path)
+
+        delete_project_snapshots(project_id)
+        delete_working_versions(project_id)
 
     return {"success": True, "message": "Project deleted"}
 
@@ -488,50 +491,37 @@ def _undo_last_transformation(
 
     last_log_id = last_log.change_log_id
     step = db.get(models.UndoStep, last_log.undo_step_id) if last_log.undo_step_id is not None else None
-    working_path = project.file_path
-    # What redo will restore, and what a failed undo puts back.
-    after_path = _snapshot_or_500(project_id, working_path, "undo")
-    replay_snapshot = None
-    working_changed = False
+    working_path = committed_working_path(project)
+    new_snapshots: list[str] = []
     try:
-        if step is not None and snapshot_exists(step.before_path):
-            replayed = False
-            mark_step_undone(db, step, after_path)
-            restore_snapshot(step.before_path, working_path)
-            working_changed = True
-            db.commit()
-        else:
-            replayed = True
-            if step is None:
-                # A row logged before undo steps existed. Give it a step so this
-                # undo can be redone like any other.
-                step = models.UndoStep(
-                    project_id=project_id,
-                    status=models.UNDO_STEP_DONE,
-                    entries=[{"action_type": last_log.action_type, "action_details": last_log.action_details}],
-                )
-                db.add(step)
-                db.flush()
-                last_log.undo_step_id = step.id
-                db.flush()
-            mark_step_undone(db, step, after_path)
-            df = _replay_change_log(db, project_id, working_path)
-            working_changed = True
-            save_table_safe(df, working_path)
-            replay_snapshot = take_snapshot(project_id, working_path)
-            step.before_path = replay_snapshot
-            db.commit()
-    except Exception as e:
-        restored = not working_changed or restore_after_failure(after_path, working_path, project_id)
-        db.rollback()
-        unlink_snapshots([path for path in (replay_snapshot, after_path if restored else None) if path])
-        if isinstance(e, OSError):
-            raise HTTPException(status_code=500, detail="Could not undo; please retry.") from e
-        raise
+        with publish_working_copy(db, project, new_snapshots=new_snapshots) as candidate:
+            after_path = _snapshot_or_500(project_id, working_path, "undo")
+            new_snapshots.append(after_path)
+            replayed = step is None or not snapshot_exists(step.before_path)
+            if not replayed:
+                mark_step_undone(db, step, after_path)
+                restore_snapshot(step.before_path, str(candidate))
+                df = read_table_safe(candidate)
+            else:
+                if step is None:
+                    # A row logged before undo steps existed can still be redone.
+                    step = models.UndoStep(
+                        project_id=project_id,
+                        status=models.UNDO_STEP_DONE,
+                        entries=[{"action_type": last_log.action_type, "action_details": last_log.action_details}],
+                    )
+                    db.add(step)
+                    db.flush()
+                    last_log.undo_step_id = step.id
+                    db.flush()
+                mark_step_undone(db, step, after_path)
+                df = _replay_change_log(db, project_id, project.file_path)
+                save_table_safe(df, candidate)
+                step.before_path = take_snapshot(project_id, str(candidate))
+                new_snapshots.append(step.before_path)
+    except OSError as e:
+        raise HTTPException(status_code=500, detail="Could not undo; please retry.") from e
 
-    if not replayed:
-        # A cache hit: restore_snapshot registered the snapshot's parsed frame.
-        df = read_project_df(project)
     response_df, pagination = paginate_dataframe(df, page, page_size)
     resp = dataframe_to_response(response_df)
     logger.info("Undo: project_id=%s, log_id=%s, replayed=%s", project_id, last_log_id, replayed)
@@ -597,8 +587,7 @@ def _redo_last_transformation(
     if step is None:
         raise HTTPException(status_code=404, detail="Nothing to redo")
 
-    step_id, after_path, before_path = step.id, step.after_path, step.before_path
-    working_path = project.file_path
+    step_id, after_path = step.id, step.after_path
     if not snapshot_exists(after_path):
         # Every deeper redo assumes this step's result, so none of them can
         # run either.
@@ -608,23 +597,16 @@ def _redo_last_transformation(
         unlink_snapshots(stale_snapshots)
         raise HTTPException(status_code=404, detail="Nothing to redo")
 
-    working_changed = False
     try:
-        mark_step_redone(db, step)
-        evicted = enforce_undo_retention(db, project_id)
-        restore_snapshot(after_path, working_path)
-        working_changed = True
-        db.commit()
-    except Exception as e:
-        if working_changed:
-            restore_after_failure(before_path, working_path, project_id)
-        db.rollback()
-        if isinstance(e, OSError):
-            raise HTTPException(status_code=500, detail="Could not redo; please retry.") from e
-        raise
+        with publish_working_copy(db, project) as candidate:
+            mark_step_redone(db, step)
+            evicted = enforce_undo_retention(db, project_id)
+            restore_snapshot(after_path, str(candidate))
+            df = read_table_safe(candidate)
+    except OSError as e:
+        raise HTTPException(status_code=500, detail="Could not redo; please retry.") from e
     unlink_snapshots([after_path, *evicted])
 
-    df = read_project_df(project)
     response_df, pagination = paginate_dataframe(df, page, page_size)
     resp = dataframe_to_response(response_df)
     logger.info("Redo: project_id=%s, step=%s", project_id, step_id)

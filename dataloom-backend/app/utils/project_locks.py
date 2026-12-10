@@ -1,13 +1,10 @@
 """Per-project synchronization for the working copy and its change log.
 
-The data endpoints run in FastAPI's threadpool (they are plain ``def`` handlers),
-so two requests for the same project genuinely run in parallel. The format
-writers in :mod:`app.utils.file_formats` truncate and rewrite
-``project.file_path`` in place, which leaves two hazards:
-
-* a reader can parse the file mid-write and see truncated or partial data;
-* two read-modify-write requests can interleave, so the second one's save
-  silently discards the first one's update.
+The data endpoints run in FastAPI's threadpool, so requests for the same
+project can overlap. A read pins the committed working copy until it loads
+the data. A write holds the lock from reading that copy through committing
+its replacement and pruning old versions, so concurrent writes cannot lose
+each other's updates.
 
 This module hands out one readers-writer lock per project id:
 
@@ -113,8 +110,8 @@ def _project_lock(project_id: uuid.UUID, *, exclusive: bool) -> Iterator[None]:
 def project_read_lock(project_id: uuid.UUID) -> Iterator[None]:
     """Read one project's working copy alongside other readers.
 
-    Excludes writers for the duration, so the caller never observes a torn
-    in-place write. Concurrent readers of the same project, and every request
+    Excludes writers for the duration, so the selected file cannot be pruned
+    mid-read. Concurrent readers of the same project, and every request
     for any other project, are unaffected.
     """
     with _project_lock(project_id, exclusive=False):

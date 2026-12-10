@@ -73,16 +73,12 @@ def _append_and_log(
 ) -> dict:
     """Append a stored inventory file onto the working copy and log it.
 
-    Shares the transform endpoint's persistence path: the working copy is
-    snapshotted and written, and if audit logging fails the snapshot is
-    restored so state never diverges from the log chain. The append is one
-    undo step.
+    Shares the transform endpoint's persistence path: the new working copy
+    becomes visible when its change log and undo step commit.
 
-    This is a read-modify-write of ``project.file_path``, so it runs under the
-    exclusive project lock: without it a concurrent transform or save could
-    interleave and lose one of the two updates, and a concurrent reader could
-    parse the file mid-write. The read inside uses ``read_project_df`` rather
-    than ``load_project_df`` because the write lock is not reentrant.
+    The exclusive lock prevents another write from reading the same version
+    and overwriting the append. The lock is already held when calling
+    ``read_project_df``, so no second lock is acquired.
 
     Returns:
         The ProjectResponse payload for the combined data.

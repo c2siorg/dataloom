@@ -1,11 +1,8 @@
 """Database operations for projects, logs, and checkpoints."""
 
-import shutil
-import tempfile
 import uuid
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
-from pathlib import Path
 
 import pandas as pd
 import sqlalchemy as sa
@@ -19,10 +16,10 @@ from app.services import replay_service, report_service, transformation_service
 from app.services.file_service import (
     get_original_path,
     restore_original,
-    restore_snapshot,
     take_snapshot,
     unlink_snapshots,
 )
+from app.services.working_copy_service import committed_working_path, publish_working_copy
 from app.utils.logging import get_logger
 from app.utils.pandas_helpers import (
     dataframe_to_response,
@@ -281,33 +278,19 @@ def commit_undoable_change(
 
     Every logged write path (a transform, a pipeline Run, a file append) comes
     through here, so one user action is one undo step however many change-log
-    rows it produces. The working copy is snapshotted before it is written:
-    undo restores that snapshot instead of replaying the change log, and the
-    same snapshot compensates the write if logging fails, restoring the exact
-    bytes rather than re-serializing a DataFrame.
+    rows it produces. Undo retains a snapshot of the previous working copy.
+    The new working copy becomes visible when its change log commits.
 
-    A new step discards the redo stack, and pre-change snapshots past
-    ``undo_snapshot_limit`` are evicted. Their files are deleted only after the
-    commit that stops referencing them succeeds, so a crash can orphan a file
-    but never delete one still in use.
-
-    Must run under the project's write lock.
-
-    Args:
-        db: Database session.
-        project: The project being changed.
-        result_df: The new data for the working copy.
-        entries: The ``(action_type, action_details)`` pairs to log, in order.
-
-    Raises:
-        Exception: Re-raises whatever the write or the commit failed with,
-            after putting the working copy back and rolling back.
+    Must run under the project's write lock. Snapshots evicted by retention
+    or removed from the redo stack are deleted after the commit.
     """
     project_id = project.project_id
-    working_path = project.file_path
-    before_path = take_snapshot(project_id, working_path)
-    try:
-        save_table_safe(result_df, working_path)
+    working_path = committed_working_path(project)
+    new_snapshots: list[str] = []
+    with publish_working_copy(db, project, new_snapshots=new_snapshots) as candidate:
+        before_path = take_snapshot(project_id, working_path)
+        new_snapshots.append(before_path)
+        save_table_safe(result_df, candidate)
         stale_paths = discard_redo_stack(db, project_id)
         step = models.UndoStep(
             project_id=project_id,
@@ -320,37 +303,7 @@ def commit_undoable_change(
         _add_log_rows(db, project_id, entries, undo_step_id=step.id)
         _touch_project(db, project_id)
         stale_paths += enforce_undo_retention(db, project_id)
-        db.commit()
-    except Exception:
-        restored = restore_after_failure(before_path, working_path, project_id)
-        db.rollback()
-        if restored:
-            unlink_snapshots([before_path])
-        raise
     unlink_snapshots(stale_paths)
-
-
-def restore_after_failure(snapshot_path: str, working_path: str, project_id: uuid.UUID) -> bool:
-    """Put the working copy back from a snapshot after a failed change.
-
-    Called while another exception is propagating, so a failure here is logged
-    rather than raised, and the snapshot is left on disk: it is then the only
-    copy of the data the working copy should hold.
-
-    Args:
-        snapshot_path: The snapshot holding the pre-change bytes.
-        working_path: The project's working copy.
-        project_id: The project, for the log line.
-
-    Returns:
-        True if the working copy was restored.
-    """
-    try:
-        restore_snapshot(snapshot_path, working_path)
-    except Exception:
-        logger.exception("Failed to restore working copy from its snapshot: project_id=%s", project_id)
-        return False
-    return True
 
 
 def discard_redo_stack(db: Session, project_id: uuid.UUID) -> list[str]:
@@ -638,35 +591,13 @@ def revert_project(
     if before_commit is not None:
         before_commit()
 
-    working_path = Path(project.file_path)
-    with tempfile.NamedTemporaryFile(
-        dir=working_path.parent,
-        prefix=".revert-backup-",
-        suffix=working_path.suffix,
-        delete=False,
-    ) as backup_file:
-        backup_path = Path(backup_file.name)
-
-    try:
-        shutil.copy2(working_path, backup_path)
-        save_table_safe(df, project.file_path)
-
-        # Records the revert as the log row that makes the rewrite reproducible,
-        # clears the unapplied rows it just discarded and commits.
-        log_revert(db, project_id, checkpoint_id, target_position)
-    except Exception:
-        db.rollback()
-        try:
-            restore_original(str(backup_path), str(working_path))
-        except Exception:
-            logger.exception(
-                "Failed to restore working file after revert transaction failed: project_id=%s",
-                project_id,
-            )
-            raise
-        raise
-    finally:
-        backup_path.unlink(missing_ok=True)
+    with publish_working_copy(db, project) as candidate:
+        save_table_safe(df, candidate)
+        stale_snapshots = _stage_revert(db, project_id, checkpoint_id, target_position)
+    unlink_snapshots(stale_snapshots)
+    logger.info(
+        "Revert logged: project_id=%s, checkpoint_id=%s, log_position=%s", project_id, checkpoint_id, target_position
+    )
 
     return df
 
@@ -711,13 +642,13 @@ def get_last_pending_change_log(db: Session, project_id: uuid.UUID) -> models.Pr
     )
 
 
-def log_revert(
+def _stage_revert(
     db: Session,
     project_id: uuid.UUID,
     checkpoint_id: uuid.UUID | None,
     log_position: int | None,
-) -> None:
-    """Record a revert in the change log, committing the bookkeeping.
+) -> list[str]:
+    """Stage a revert log and return snapshots to delete once it commits.
 
     The revert row is applied work: it is a durable record of where the user
     rewound to, and undo covers unsaved work only. Its own ``log_position`` is
@@ -749,14 +680,7 @@ def log_revert(
         )
     )
     _touch_project(db, project_id)
-    db.commit()
-    unlink_snapshots(stale_snapshots)
-    logger.info(
-        "Revert logged: project_id=%s, checkpoint_id=%s, log_position=%s",
-        project_id,
-        checkpoint_id,
-        log_position,
-    )
+    return stale_snapshots
 
 
 def delete_checkpoint(db: Session, checkpoint_id: uuid.UUID, project_id: uuid.UUID) -> None:
@@ -1036,68 +960,20 @@ def reset_project(
     """Reset a project to its original uploaded state and discard all history."""
 
     original_path = get_original_path(project.file_path)
-    working_path = Path(project.file_path)
 
-    # Collect snapshot paths before deleting the undo/redo rows.
-    undo_steps = db.query(models.UndoStep).filter(models.UndoStep.project_id == project_id).all()
-    stale_snapshots = _snapshot_paths(undo_steps)
-
-    # Back up the current working file so it can be restored if the
-    # database transaction fails.
-    with tempfile.NamedTemporaryFile(
-        dir=working_path.parent,
-        prefix=".reset-backup-",
-        suffix=working_path.suffix,
-        delete=False,
-    ) as backup_file:
-        backup_path = Path(backup_file.name)
-
-    try:
-        shutil.copy2(working_path, backup_path)
-
-        # Restore the original dataset. This operation is atomic.
-        restore_original(original_path, str(working_path))
-
-        try:
-            # Checkpoints go before the log, because a checkpoint's position
-            # points at a log row and the foreign key would otherwise reject the
-            # log delete.
-            db.query(models.Checkpoint).filter(models.Checkpoint.project_id == project_id).delete(
-                synchronize_session="fetch"
-            )
-
-            db.query(models.ProjectChangeLog).filter(models.ProjectChangeLog.project_id == project_id).delete(
-                synchronize_session="fetch"
-            )
-
-            db.query(models.UndoStep).filter(models.UndoStep.project_id == project_id).delete(
-                synchronize_session="fetch"
-            )
-
-            db.commit()
-
-        except SQLAlchemyError:
-            db.rollback()
-
-            # The database reset failed, so restore the previous dataset.
-            try:
-                restore_original(str(backup_path), str(working_path))
-            except Exception:
-                logger.exception(
-                    "Failed to restore working file after reset transaction failed: project_id=%s",
-                    project_id,
-                )
-                raise
-
-            raise
-
-    finally:
-        backup_path.unlink(missing_ok=True)
-
-    # Only remove snapshots after the history deletion has committed.
+    with publish_working_copy(db, project) as candidate:
+        restore_original(str(original_path), str(candidate))
+        df = read_table_safe(candidate)
+        stale_snapshots = discard_undo_history(db, project_id)
+        # Checkpoints reference log rows, so delete them before the log.
+        db.query(models.Checkpoint).filter(models.Checkpoint.project_id == project_id).delete(
+            synchronize_session="fetch"
+        )
+        db.query(models.ProjectChangeLog).filter(models.ProjectChangeLog.project_id == project_id).delete(
+            synchronize_session="fetch"
+        )
     unlink_snapshots(stale_snapshots)
 
-    df = read_table_safe(str(working_path))
     response_df, pagination = paginate_dataframe(df, page, page_size)
     resp = dataframe_to_response(response_df)
 
