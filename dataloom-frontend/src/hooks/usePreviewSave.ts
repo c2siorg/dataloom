@@ -17,7 +17,8 @@ interface PreviewSaveOptions {
  * use `saving` to disable UI while the request is in flight.
  */
 const usePreviewSave = ({ clearError, handleError, onClose }: PreviewSaveOptions) => {
-  const { confirmPreview, refreshProject, pageSize, pendingTransform } = useProjectContext();
+  const { confirmPreview, refreshProject, markDataChanged, pageSize, pendingTransform } =
+    useProjectContext();
   const { refreshLogs } = useHistoryRefresh();
   const [saving, setSaving] = useState(false);
 
@@ -31,6 +32,7 @@ const usePreviewSave = ({ clearError, handleError, onClose }: PreviewSaveOptions
       });
       confirmPreview();
       await refreshProject(pendingTransform.projectId, 1, pageSize);
+      markDataChanged();
       // Persisting the transform adds a log entry.
       refreshLogs();
       onClose();
@@ -44,6 +46,7 @@ const usePreviewSave = ({ clearError, handleError, onClose }: PreviewSaveOptions
     clearError,
     confirmPreview,
     refreshProject,
+    markDataChanged,
     pageSize,
     onClose,
     handleError,
