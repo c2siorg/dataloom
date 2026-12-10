@@ -241,7 +241,9 @@ def _reject_formula_int_overflow(df: pd.DataFrame, expr: str, result: pd.Series)
         raise TransformationError("Formula result overflows the 64-bit integer range")
 
 
-def add_formula_column(df: pd.DataFrame, column_name: str, expression: str) -> pd.DataFrame:
+def add_formula_column(
+    df: pd.DataFrame, column_name: str, expression: str, *, validate_new_input: bool = True
+) -> pd.DataFrame:
     """Add a computed column evaluated from a sandboxed formula expression.
 
     The expression is validated against an AST allowlist (arithmetic,
@@ -254,14 +256,18 @@ def add_formula_column(df: pd.DataFrame, column_name: str, expression: str) -> p
         df: Source DataFrame.
         column_name: Name for the new computed column.
         expression: Formula referencing existing columns, e.g. ``price * quantity``.
+        validate_new_input: Reject a complex result. Replay of an
+            already-recorded step passes ``False`` so a history saved before
+            the check existed still restores as recorded.
 
     Returns:
         DataFrame with the computed column appended.
 
     Raises:
         TransformationError: If the target name is blank, already exists, the
-            formula cannot be evaluated against the dataset, or its integer
-            result overflows the 64-bit range.
+            formula cannot be evaluated against the dataset, its integer
+            result overflows the 64-bit range, or its result is a complex
+            number, which cannot be stored.
         HTTPException: If the formula fails validation — empty, dangerous,
             unparseable, or referencing an unknown column.
     """
@@ -285,6 +291,17 @@ def add_formula_column(df: pd.DataFrame, column_name: str, expression: str) -> p
 
     if isinstance(result, pd.DataFrame):
         raise TransformationError("Formula must produce a single column of values")
+
+    # A complex result has no storable form: the working copy is CSV, so the
+    # values come back as their string form on reload and the numeric result
+    # is silently destroyed. Reject it, mirroring math_transform refusing
+    # sqrt of negatives rather than producing an unusable column.
+    if validate_new_input:
+        if isinstance(result, pd.Series):
+            if pd.api.types.is_complex_dtype(result.dtype):
+                raise TransformationError("Formula result is a complex number, which cannot be stored")
+        elif isinstance(result, complex):
+            raise TransformationError("Formula result is a complex number, which cannot be stored")
 
     _reject_formula_int_overflow(df, expr, result)
 
