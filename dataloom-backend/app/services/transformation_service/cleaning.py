@@ -899,3 +899,54 @@ def extract_date_part(
     result_df = df.copy()
     result_df[target_col] = extracted.astype("Int64")
     return result_df
+
+
+def coalesce_cols(
+    df: pd.DataFrame,
+    columns: list[str],
+    output_column: str,
+    drop_source_columns: bool = False,
+) -> pd.DataFrame:
+    """Coalesce multiple columns left-to-right, taking the first non-null value per row.
+
+    Args:
+        df: Source DataFrame.
+        columns: Ordered list of at least 2 column names to coalesce.
+        output_column: Destination column name.
+        drop_source_columns: If True, removes the source columns after coalescing.
+
+    Returns:
+        Transformed DataFrame containing the coalesced column.
+
+    Raises:
+        TransformationError: If fewer than 2 columns are given, any column is missing,
+            duplicate columns are passed, or output_column is blank/collides.
+    """
+    if not columns or len(columns) < 2:
+        raise TransformationError("At least 2 columns are required for coalesceCols.")
+
+    resolved_cols = [_resolve_column(df, col) for col in columns]
+    sources = set(resolved_cols)
+    if len(sources) != len(resolved_cols):
+        raise TransformationError("Duplicate column in coalesceCols.")
+
+    out_col_clean = output_column.strip() if output_column else ""
+    if not out_col_clean:
+        raise TransformationError("output_column must not be empty or whitespace only.")
+
+    if any(col.strip() == out_col_clean and not (drop_source_columns and col in sources) for col in df.columns):
+        raise TransformationError(
+            f"Output column '{out_col_clean}' already exists in DataFrame. Please specify a distinct output_column."
+        )
+
+    coalesced = df[resolved_cols[0]].copy()
+    for col in resolved_cols[1:]:
+        coalesced = coalesced.combine_first(df[col])
+
+    result_df = df.copy()
+    if drop_source_columns:
+        cols_to_drop = [c for c in resolved_cols if c != out_col_clean]
+        if cols_to_drop:
+            result_df = result_df.drop(columns=cols_to_drop)
+    result_df[out_col_clean] = coalesced
+    return result_df

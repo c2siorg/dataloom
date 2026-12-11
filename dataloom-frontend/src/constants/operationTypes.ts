@@ -77,3 +77,5 @@ export const EXTRACT_DATE_PART = "extractDatePart";
 export const ROLLING_WINDOW = "rollingWindow";
 /** Compute numerical ranks or percentile ranks */
 export const RANK_NUMERIC = "rankNumeric";
+/** Coalesce multiple columns into the first non-null value */
+export const COALESCE_COLS = "coalesceCols";
