@@ -49,6 +49,7 @@ class OperationType(StrEnum):
     mathTransform = "mathTransform"
     binNumeric = "binNumeric"
     textTransform = "textTransform"
+    roundNumeric = "roundNumeric"
 
 
 class DropDup(StrEnum):
