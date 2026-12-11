@@ -8,7 +8,7 @@ from datetime import date, datetime
 
 import pandas as pd
 
-from app.schemas import FillStrategy, TextTransformCase
+from app.schemas import DateComponent, FillStrategy, TextTransformCase
 from app.services.transformation_service.common import (
     TransformationError,
     _cast_to_bool,
@@ -829,4 +829,73 @@ def concat_columns(
     result_df[new_col_clean] = pd.Series(joined_values, index=df.index, dtype=object)
     if drop_sources:
         result_df = result_df.drop(columns=resolved_columns)
+    return result_df
+
+
+def extract_date_part(
+    df: pd.DataFrame,
+    column: str,
+    component: str = "year",
+    output_column: str | None = None,
+) -> pd.DataFrame:
+    """Extract a temporal component (year, month, day, day_of_week, hour, quarter) from a datetime column.
+
+    All datetime parsing normalizes values to UTC (``utc=True``) so mixed-offset strings
+    are handled consistently without falling back to object dtype. Timezone-aware timestamps
+    therefore reflect their UTC wall-clock components.
+
+    Args:
+        df: Source DataFrame.
+        column: Column name containing dates or timestamps.
+        component: Temporal component name: 'year', 'month', 'day', 'day_of_week', 'hour', or 'quarter'.
+        output_column: Destination column name. Defaults to '{column}_{component}'.
+            Pass the column name itself to overwrite in-place.
+
+    Returns:
+        Transformed DataFrame.
+
+    Raises:
+        TransformationError: If the column is missing, component is invalid, values cannot be
+            parsed as dates, or output column collides with an existing column.
+    """
+    column = _resolve_column(df, column)
+
+    valid_components = {c.value for c in DateComponent}
+    comp_str = str(component).lower().strip()
+    if comp_str not in valid_components:
+        raise TransformationError(
+            f"Unknown date component: '{component}'. Supported components: {sorted(valid_components)}"
+        )
+
+    destination = output_column if output_column is not None else f"{column}_{comp_str}"
+    target_col = _resolve_output_column(df, column, destination)
+
+    series = df[column]
+    if pd.api.types.is_bool_dtype(series) or pd.api.types.is_numeric_dtype(series):
+        raise TransformationError(
+            f"Column '{column}' is numeric or boolean. "
+            "Date component extraction requires a date, timestamp, or string column."
+        )
+
+    try:
+        parsed_dates = pd.to_datetime(series, format="mixed", errors="coerce", utc=True)
+    except Exception as err:
+        raise TransformationError(f"Column '{column}' could not be parsed as datetime: {err}") from err
+
+    non_null_original = series.dropna()
+    if not non_null_original.empty and parsed_dates.dropna().empty:
+        raise TransformationError(f"Column '{column}' could not be parsed as datetime.")
+
+    getters = {
+        DateComponent.year.value: lambda dt: dt.year,
+        DateComponent.month.value: lambda dt: dt.month,
+        DateComponent.day.value: lambda dt: dt.day,
+        DateComponent.day_of_week.value: lambda dt: dt.dayofweek,
+        DateComponent.hour.value: lambda dt: dt.hour,
+        DateComponent.quarter.value: lambda dt: dt.quarter,
+    }
+
+    extracted = getters[comp_str](parsed_dates.dt)
+    result_df = df.copy()
+    result_df[target_col] = extracted.astype("Int64")
     return result_df

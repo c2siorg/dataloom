@@ -29,4 +29,5 @@ test("operation type constants match backend contract", () => {
   expect(ops.TEXT_TRANSFORM).toBe("textTransform");
   expect(ops.SPLIT_COLUMN).toBe("splitCol");
   expect(ops.CONCAT_COLUMNS).toBe("concatCols");
+  expect(ops.EXTRACT_DATE_PART).toBe("extractDatePart");
 });

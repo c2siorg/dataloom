@@ -71,3 +71,5 @@ export const TEXT_TRANSFORM = "textTransform";
 export const SPLIT_COLUMN = "splitCol";
 /** Concatenate two or more columns into a single column with a separator */
 export const CONCAT_COLUMNS = "concatCols";
+/** Extract a component (year, month, day, etc.) from a date column */
+export const EXTRACT_DATE_PART = "extractDatePart";

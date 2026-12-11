@@ -9,6 +9,7 @@ and the registry resolves names against it (see ``registry.resolve_transformatio
 from app.services.transformation_service.cleaning import (
     cast_data_type,
     concat_columns,
+    extract_date_part,
     fill_empty,
     split_column,
     standardize_case,
@@ -89,6 +90,7 @@ __all__ = [
     "drop_duplicates",
     "drop_na",
     "encode_categorical",
+    "extract_date_part",
     "fill_empty",
     "get_column_type",
     "group_by",
