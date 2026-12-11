@@ -3,6 +3,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from sqlalchemy.orm import selectinload
 from sqlmodel import Session
 
@@ -14,7 +15,7 @@ from app.api.dependencies import (
     load_project_df,
     read_project_df,
 )
-from app.services import pipeline_service
+from app.services import pipeline_export_service, pipeline_service
 from app.services.job_service import ensure_no_active_exclusive_job
 from app.services.transformation_service import TransformationError
 from app.utils.pandas_helpers import dataframe_to_response, paginate_dataframe
@@ -47,6 +48,53 @@ def list_pipelines(
         .filter(models.Pipeline.owner_id == current_user.id)
         .order_by(models.Pipeline.created_at.desc())
         .all()
+    )
+
+
+@router.post("/import", response_model=schemas.PipelineResponse)
+def import_pipeline(
+    body: schemas.PipelineImportRequest,
+    db: Session = Depends(database.get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    """Import a pipeline from a previously exported JSON definition."""
+    return pipeline_export_service.import_pipeline_json(db, current_user.id, body)
+
+
+@router.get("/{pipeline_id}/export/script")
+def export_pipeline_script(
+    pipeline_id: uuid.UUID,
+    db: Session = Depends(database.get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    """Export a saved pipeline as an executable standalone pandas Python script."""
+    pipeline = fetch_owned_pipeline(db, pipeline_id, current_user)
+    try:
+        script = pipeline_export_service.generate_pandas_script(pipeline)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    filename = pipeline_export_service.sanitize_export_filename(pipeline.name, "py")
+    return Response(
+        content=script,
+        media_type="text/x-python",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/{pipeline_id}/export/json", response_model=schemas.PipelineExportJson)
+def export_pipeline_json(
+    pipeline_id: uuid.UUID,
+    db: Session = Depends(database.get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    """Export a saved pipeline as a portable JSON definition."""
+    pipeline = fetch_owned_pipeline(db, pipeline_id, current_user)
+    payload = pipeline_export_service.export_pipeline_json(pipeline)
+    filename = pipeline_export_service.sanitize_export_filename(pipeline.name, "json")
+    return Response(
+        content=payload.model_dump_json(indent=2),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 
