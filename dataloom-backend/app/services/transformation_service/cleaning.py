@@ -623,3 +623,66 @@ def text_transform(
     result_col.loc[mask] = transformed
     result_df[target_col] = result_col.where(mask, None)
     return result_df
+
+
+_UNMAPPED_SENTINEL = object()
+
+
+def map_values(
+    df: pd.DataFrame,
+    column: str,
+    mapping: dict,
+    default_value=None,
+    preserve_unmapped: bool = True,
+    output_column: str | None = None,
+) -> pd.DataFrame:
+    """Map discrete values in a column using a lookup dictionary.
+
+    Args:
+        df: Source DataFrame.
+        column: Source column name to map.
+        mapping: Non-empty dictionary mapping source values to replacement values.
+        default_value: Value used for unmapped entries when ``preserve_unmapped`` is False.
+        preserve_unmapped: When True, unmapped non-null values keep their original value.
+        output_column: Optional target column name; overwrites ``column`` when omitted.
+
+    Returns:
+        DataFrame with mapped values in ``output_column`` or ``column``.
+    """
+    if column not in df.columns:
+        raise TransformationError(f"Column '{column}' not found")
+
+    if not mapping:
+        raise TransformationError("mapping must contain at least one entry")
+
+    target_col = column
+    if output_column is not None:
+        if not output_column.strip():
+            raise TransformationError("output_column must not be empty")
+        if output_column != column and output_column in df.columns:
+            raise TransformationError(f"Output column '{output_column}' already exists")
+        target_col = output_column
+
+    def _lookup(val):
+        if pd.isna(val):
+            return val
+        if not isinstance(val, bool) and val in mapping:
+            return mapping[val]
+        str_val = str(val)
+        if str_val in mapping:
+            return mapping[str_val]
+        if isinstance(val, float) and val.is_integer():
+            int_str = str(int(val))
+            if int_str in mapping:
+                return mapping[int_str]
+        return _UNMAPPED_SENTINEL
+
+    def _map_cell(val):
+        resolved = _lookup(val)
+        if resolved is _UNMAPPED_SENTINEL:
+            return val if preserve_unmapped else default_value
+        return resolved
+
+    df = df.copy()
+    df[target_col] = df[column].map(_map_cell)
+    return df

@@ -9,6 +9,7 @@ and the registry resolves names against it (see ``registry.resolve_transformatio
 from app.services.transformation_service.cleaning import (
     cast_data_type,
     fill_empty,
+    map_values,
     standardize_case,
     standardize_dates,
     string_replace,
@@ -90,6 +91,7 @@ __all__ = [
     "get_column_type",
     "group_by",
     "handle_outliers",
+    "map_values",
     "math_transform",
     "melt_dataframe",
     "operation_label",
