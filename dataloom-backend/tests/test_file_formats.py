@@ -129,12 +129,8 @@ class TestRoundTrip:
         assert exc.value.status_code == 400
         assert exc.value.detail == "Legacy .xls files are read-only; export as .xlsx instead."
 
-    def test_parquet_write_survives_mixed_type_column(self, tmp_path):
-        """A mixed-type object column must not crash the parquet writer.
-
-        pyarrow rejects columns holding e.g. both ints and strings; the writer
-        stringifies only the rejected column so export never 500s.
-        """
+    def test_parquet_write_round_trips_mixed_type_column(self, tmp_path):
+        """A mixed-type object column must keep its values without changing other dtypes."""
         df = pd.DataFrame(
             {
                 "id": [1, 2, 3],
@@ -147,7 +143,7 @@ class TestRoundTrip:
         save_table_safe(df, path)  # must not raise
         result = read_table_safe(path)
 
-        assert result["val"].iloc[:2].tolist() == ["10", "oops"]
+        assert result["val"].iloc[:2].tolist() == [10, "oops"]
         assert pd.isna(result["val"].iloc[2])
         assert result["id"].tolist() == [1, 2, 3]
         assert result["nullable_int"].dropna().tolist() == [1, 2]

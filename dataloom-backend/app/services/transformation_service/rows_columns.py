@@ -1,6 +1,7 @@
 """Row and column edits: filter, sort, add/delete, cell edits, rename, dedupe, drop-missing, sampling and queries."""
 
 import math
+import re
 
 import pandas as pd
 from fastapi import HTTPException
@@ -481,6 +482,25 @@ def change_cell_value(
         raise TransformationError(
             f"Cannot store {value!r} in column '{column_name}' ({df[column_name].dtype})."
         ) from exc
+
+    if pd.api.types.is_object_dtype(col_dtype) or isinstance(col_dtype, pd.StringDtype):
+        non_null = df[column_name].dropna()
+        numeric_text = [
+            str(item).strip()
+            for item in non_null.tolist()
+            if isinstance(item, str) and str(item).strip()
+        ]
+        if (
+            len(numeric_text) == len(non_null)
+            and all(re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)", text) for text in numeric_text)
+            and not any(
+                (integer_part := re.sub(r"[+-]", "", text).split(".", 1)[0]).startswith("0")
+                and integer_part != "0"
+                for text in numeric_text
+            )
+        ):
+            inferred = pd.to_numeric(df[column_name], errors="raise")
+            df[column_name] = inferred
 
     return df
 

@@ -394,6 +394,7 @@ def export_project(
         not sanitize
         and target_fmt.extension == source_fmt.extension
         and Path(working_path).suffix.lower() == target_fmt.extension
+        and target_fmt.extension != ".parquet"
         and not write_options.has_options()
     )
 
