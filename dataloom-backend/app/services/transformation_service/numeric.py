@@ -840,3 +840,110 @@ def bin_numeric(
     result_df = df.copy()
     result_df[target_col] = binned
     return result_df
+
+
+_ROLLING_FUNCS = {
+    "mean": lambda r: r.mean(),
+    "sum": lambda r: r.sum(),
+    "min": lambda r: r.min(),
+    "max": lambda r: r.max(),
+    "std": lambda r: r.std(),
+    "median": lambda r: r.median(),
+}
+
+_CUMULATIVE_FUNCS = {
+    "cumsum": lambda s: s.cumsum(),
+    "cummax": lambda s: s.cummax(),
+    "cummin": lambda s: s.cummin(),
+}
+
+
+def rolling_window(
+    df: pd.DataFrame,
+    column: str,
+    func: str = "mean",
+    window_size: int = 3,
+    min_periods: int | None = None,
+    center: bool = False,
+    output_column: str | None = None,
+) -> pd.DataFrame:
+    """Compute a rolling or cumulative window aggregation over a numeric column.
+
+    Supports rolling ``mean``, ``sum``, ``min``, ``max``, ``std``, ``median``
+    as well as cumulative ``cumsum``, ``cummax``, ``cummin``.
+
+    Args:
+        df: Source DataFrame.
+        column: Numeric column name to aggregate.
+        func: Aggregation function name.
+        window_size: Rolling window size (must be >= 1 and <= 1000). Ignored for cumulative functions.
+        min_periods: Minimum observations in window required to have a value. Defaults to ``window_size``.
+        center: Whether to set the window labels at the center of the window.
+        output_column: Destination column name. Defaults to ``{column}_{func}``.
+            Pass the column name itself to overwrite in-place.
+
+    Returns:
+        Transformed DataFrame.
+
+    Raises:
+        TransformationError: If column is missing/non-numeric, parameters are invalid,
+            or output_column collides with an existing column.
+    """
+    column = _resolve_column(df, column)
+    func_str = str(func).lower().strip()
+    if func_str not in _ROLLING_FUNCS and func_str not in _CUMULATIVE_FUNCS:
+        supported = sorted({*_ROLLING_FUNCS, *_CUMULATIVE_FUNCS})
+        raise TransformationError(f"Unknown rolling function: '{func}'. Supported: {supported}")
+
+    if window_size < 1 or window_size > 1000:
+        raise TransformationError("window_size must be between 1 and 1000.")
+    if min_periods is not None:
+        if min_periods < 1:
+            raise TransformationError("min_periods must be at least 1.")
+        if func_str in _ROLLING_FUNCS and min_periods > window_size:
+            raise TransformationError(f"min_periods ({min_periods}) cannot exceed window_size ({window_size}).")
+
+    if output_column is not None:
+        out_col_clean = output_column.strip()
+        if not out_col_clean:
+            raise TransformationError("output_column must not be empty or whitespace only.")
+        if _has_stripped_column(df, out_col_clean) and out_col_clean != column.strip():
+            raise TransformationError(
+                f"Output column '{out_col_clean}' already exists in DataFrame. Please specify a distinct output_column."
+            )
+        target_col = column if out_col_clean == column.strip() else out_col_clean
+    else:
+        default_col = f"{column}_{func_str}"
+        if _has_stripped_column(df, default_col):
+            raise TransformationError(
+                f"Output column '{default_col}' already exists in DataFrame. Please specify a distinct output_column."
+            )
+        target_col = default_col
+
+    series = df[column]
+    if (
+        pd.api.types.is_bool_dtype(series)
+        or pd.api.types.is_datetime64_any_dtype(series)
+        or pd.api.types.is_timedelta64_dtype(series)
+    ):
+        raise TransformationError(f"Column '{column}' is not a numeric column. Rolling window requires numeric data.")
+
+    if pd.api.types.is_numeric_dtype(series):
+        numeric_series = series.astype(float)
+    else:
+        non_null = series.dropna()
+        numeric_series = pd.to_numeric(series, errors="coerce")
+        if not non_null.empty and numeric_series.loc[non_null.index].isna().any():
+            raise TransformationError(
+                f"Column '{column}' contains non-numeric values. Rolling window requires numeric data."
+            )
+
+    if func_str in _CUMULATIVE_FUNCS:
+        computed = _CUMULATIVE_FUNCS[func_str](numeric_series)
+    else:
+        roller = numeric_series.rolling(window=window_size, min_periods=min_periods, center=center)
+        computed = _ROLLING_FUNCS[func_str](roller)
+
+    result_df = df.copy()
+    result_df[target_col] = computed
+    return result_df
