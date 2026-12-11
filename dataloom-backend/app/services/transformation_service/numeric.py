@@ -664,6 +664,8 @@ def bin_numeric(
     include_lowest: bool = True,
     right: bool = True,
     output_column: str | None = None,
+    *,
+    validate_new_input: bool = True,
 ) -> pd.DataFrame:
     """Discretize and bin numeric column values into intervals or categorical labels.
 
@@ -682,6 +684,9 @@ def bin_numeric(
         include_lowest: Whether first interval includes left edge.
         right: Whether intervals include right boundary.
         output_column: Destination column name. If omitted, transforms in-place.
+        validate_new_input: Reject duplicate labels. Replay of an
+            already-recorded step passes ``False`` so a history saved before
+            the check existed still restores as recorded.
 
     Returns:
         Transformed DataFrame.
@@ -716,6 +721,16 @@ def bin_numeric(
             raise TransformationError(f"bins must be an integer between 2 and 100, got: {bins}")
         if labels is not None and len(labels) != bins:
             raise TransformationError(f"Number of labels ({len(labels)}) must equal bins ({bins})")
+
+    if validate_new_input and labels is not None and len(set(labels)) != len(labels):
+        # pandas requires unique labels for ordered bins: equal_width let the
+        # raw ValueError escape (HTTP 500), while equal_frequency blamed
+        # duplicate quantile boundaries. Reject up front with a clear error
+        # for every method. Recorded steps replay without the check: a
+        # constant or all-null column never reaches pandas' uniqueness
+        # check, so such a step could be saved before this guard existed.
+        duplicates = sorted({label for label in labels if labels.count(label) > 1})
+        raise TransformationError(f"labels must be unique, got duplicates: {duplicates}")
 
     target_col = _resolve_output_column(df, column, output_column)
 
