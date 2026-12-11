@@ -387,6 +387,7 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
             d["bin_numeric_params"].get("output_column"),
         ),
         reusable=True,
+        new_input_guard=True,
     ),
     OperationType.textTransform: TransformationSpec(
         func="text_transform",
