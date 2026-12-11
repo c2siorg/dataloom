@@ -54,9 +54,17 @@ PATTERN_TIME_BUDGET_SECONDS = 5.0
 SCORE_PENALTY_FACTOR = 100.0
 
 
+def _to_datetime_mixed(values: pd.Series) -> pd.Series:
+    """Parse mixed-format datetime strings, falling back to UTC on mixed timezones."""
+    try:
+        return pd.to_datetime(values, errors="coerce", format="mixed")
+    except ValueError:
+        return pd.to_datetime(values, errors="coerce", format="mixed", utc=True)
+
+
 def _parses_as_date(values: pd.Series) -> pd.Series:
     """The date parse the detectors run, as a predicate for the sampled gate."""
-    return pd.to_datetime(values, errors="coerce", format="mixed").notna()
+    return _to_datetime_mixed(values).notna()
 
 
 def _parses_as_number(values: pd.Series) -> pd.Series:
@@ -264,7 +272,7 @@ def detect_type_mismatches(df: pd.DataFrame) -> list[dict[str, Any]]:
             # means neither date issue can fire; skip the full dateutil parse.
             if sample_rules_out_rate(non_null, _parses_as_date):
                 continue
-            dates = pd.to_datetime(non_null, errors="coerce", format="mixed")
+            dates = _to_datetime_mixed(non_null)
             date_rate = dates.notna().sum() / total
             if date_rate == 1.0:
                 issues.append(
@@ -278,7 +286,7 @@ def detect_type_mismatches(df: pd.DataFrame) -> list[dict[str, Any]]:
                 )
                 continue
             if date_rate >= TYPE_PARSE_THRESHOLD:
-                parsed = pd.to_datetime(series, errors="coerce", format="mixed")
+                parsed = _to_datetime_mixed(series)
                 mask = series.notna() & parsed.isna()
                 count = int(mask.sum())
                 issues.append(
@@ -406,7 +414,7 @@ def detect_inconsistent_formats(df: pd.DataFrame) -> list[dict[str, Any]]:
         # The date sample is cheap, so check it before parsing the whole column
         # as numeric; both must pass, so the order does not change the result.
         if not sample_rules_out_rate(strings, _parses_as_date) and not _parses_as_number(strings).any():
-            dates = pd.to_datetime(strings, errors="coerce", format="mixed")
+            dates = _to_datetime_mixed(strings)
             if dates.notna().sum() / len(strings) >= TYPE_PARSE_THRESHOLD:
                 shapes = strings[dates.notna()].map(lambda v: re.sub(r"\d+", "#", v.strip()))
                 if shapes.nunique() > 1:
