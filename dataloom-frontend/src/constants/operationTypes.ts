@@ -79,3 +79,5 @@ export const ROLLING_WINDOW = "rollingWindow";
 export const RANK_NUMERIC = "rankNumeric";
 /** Coalesce multiple columns into the first non-null value */
 export const COALESCE_COLS = "coalesceCols";
+/** Round, floor, ceil, or truncate numeric column values */
+export const ROUND_NUMERIC = "roundNumeric";

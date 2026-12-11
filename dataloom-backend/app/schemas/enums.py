@@ -60,6 +60,7 @@ class OperationType(StrEnum):
     rollingWindow = "rollingWindow"
     rankNumeric = "rankNumeric"
     coalesceCols = "coalesceCols"
+    roundNumeric = "roundNumeric"
 
 
 class DropDup(StrEnum):

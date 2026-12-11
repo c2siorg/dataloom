@@ -33,4 +33,5 @@ test("operation type constants match backend contract", () => {
   expect(ops.ROLLING_WINDOW).toBe("rollingWindow");
   expect(ops.RANK_NUMERIC).toBe("rankNumeric");
   expect(ops.COALESCE_COLS).toBe("coalesceCols");
+  expect(ops.ROUND_NUMERIC).toBe("roundNumeric");
 });

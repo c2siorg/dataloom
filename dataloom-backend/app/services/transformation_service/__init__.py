@@ -39,6 +39,7 @@ from app.services.transformation_service.numeric import (
     math_transform,
     rank_numeric,
     rolling_window,
+    round_numeric,
     scale_numeric,
 )
 from app.services.transformation_service.registry import (
@@ -108,6 +109,7 @@ __all__ = [
     "rename_column",
     "resolve_transformation",
     "rolling_window",
+    "round_numeric",
     "sample_rows",
     "scale_numeric",
     "split_column",
