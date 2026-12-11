@@ -67,3 +67,5 @@ export const MATH_TRANSFORM = "mathTransform";
 export const BIN_NUMERIC = "binNumeric";
 /** Text pattern cleaning and capitalization operations */
 export const TEXT_TRANSFORM = "textTransform";
+/** Extract a component (year, month, day, etc.) from a date column */
+export const EXTRACT_DATE_PART = "extractDatePart";
