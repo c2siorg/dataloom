@@ -382,6 +382,21 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
         ),
         reusable=True,
     ),
+    OperationType.rollingWindow: TransformationSpec(
+        func="rolling_window",
+        label="Compute rolling window aggregation",
+        params_field="rolling_window_params",
+        missing_error="Rolling window parameters required",
+        build_args=lambda d: (
+            d["rolling_window_params"]["column"],
+            d["rolling_window_params"].get("func", "mean"),
+            d["rolling_window_params"].get("window_size", 3),
+            d["rolling_window_params"].get("min_periods"),
+            d["rolling_window_params"].get("center", False),
+            d["rolling_window_params"].get("output_column"),
+        ),
+        reusable=True,
+    ),
 }
 
 # Fail loudly at import if a new OperationType is added without a registry entry,
