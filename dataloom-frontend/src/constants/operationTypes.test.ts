@@ -31,4 +31,5 @@ test("operation type constants match backend contract", () => {
   expect(ops.CONCAT_COLUMNS).toBe("concatCols");
   expect(ops.EXTRACT_DATE_PART).toBe("extractDatePart");
   expect(ops.ROLLING_WINDOW).toBe("rollingWindow");
+  expect(ops.RANK_NUMERIC).toBe("rankNumeric");
 });

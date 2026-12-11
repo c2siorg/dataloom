@@ -383,6 +383,35 @@ class RollingWindowParams(BaseModel):
         return self
 
 
+class RankMethod(StrEnum):
+    """Supported tie-breaking methods for numeric ranking."""
+
+    average = "average"
+    min = "min"
+    max = "max"
+    first = "first"
+    dense = "dense"
+
+
+class RankNaOption(StrEnum):
+    """How missing values are handled when ranking."""
+
+    keep = "keep"
+    top = "top"
+    bottom = "bottom"
+
+
+class RankNumericParams(BaseModel):
+    """Parameters for computing rank or percentile rank on a numeric column."""
+
+    column: str
+    method: RankMethod = RankMethod.average
+    ascending: bool = True
+    pct: bool = False
+    na_option: RankNaOption = RankNaOption.keep
+    output_column: str | None = None
+
+
 class TrimWhitespaceParams(BaseModel):
     """Parameters for trimming whitespace from columns."""
 
@@ -618,6 +647,7 @@ class TransformationInput(BaseModel):
     concat_cols_params: ConcatColumnsParams | None = None
     extract_date_part_params: ExtractDatePartParams | None = None
     rolling_window_params: RollingWindowParams | None = None
+    rank_numeric_params: RankNumericParams | None = None
 
 
 class BasicQueryResponse(BaseModel):
