@@ -75,3 +75,5 @@ export const CONCAT_COLUMNS = "concatCols";
 export const EXTRACT_DATE_PART = "extractDatePart";
 /** Compute rolling or cumulative window aggregations */
 export const ROLLING_WINDOW = "rollingWindow";
+/** Compute numerical ranks or percentile ranks */
+export const RANK_NUMERIC = "rankNumeric";

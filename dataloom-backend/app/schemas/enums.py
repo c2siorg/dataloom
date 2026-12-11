@@ -58,6 +58,7 @@ class OperationType(StrEnum):
     concatCols = "concatCols"
     extractDatePart = "extractDatePart"
     rollingWindow = "rollingWindow"
+    rankNumeric = "rankNumeric"
 
 
 class DropDup(StrEnum):
