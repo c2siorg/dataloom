@@ -1,11 +1,18 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useParams } from "react-router-dom";
-import { LuPlus, LuWorkflow, LuX } from "react-icons/lu";
-import { getPipelines } from "../../api";
-import { previewPipelineStep, type Pipeline, type PipelineApplyResult } from "../../api/pipelines";
+import { LuPlus, LuUpload, LuWorkflow, LuX } from "react-icons/lu";
+import { getPipelines, importPipelineJson } from "../../api";
+import {
+  previewPipelineStep,
+  type Pipeline,
+  type PipelineApplyResult,
+  type PipelineImportPayload,
+} from "../../api/pipelines";
 import { usePanel } from "../../context/PanelContext";
 import { toStepInputs, usePipelineDraft } from "../../context/PipelineDraftContext";
+import { useToast } from "../../context/ToastContext";
 import type { WorkspaceTab } from "../../context/WorkspaceTabsContext";
+import { getErrorMessage } from "../../utils/errorUtils";
 import { DraftSequence } from "../pipelines/DraftSequence";
 import { EligibilityCheck } from "../pipelines/EligibilityCheck";
 import { HistoryList } from "../pipelines/HistoryList";
@@ -24,12 +31,15 @@ export function PipelinesTab() {
   const { projectId } = useParams() as { projectId: string };
   const { openPanel } = usePanel();
   const { steps } = usePipelineDraft();
+  const { showToast } = useToast();
   const [pipelines, setPipelines] = useState<Pipeline[]>([]);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [previewPage, setPreviewPage] = useState(1);
   const [previewData, setPreviewData] = useState<PipelineApplyResult | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadPipelines = useCallback(async () => {
     try {
@@ -80,6 +90,43 @@ export function PipelinesTab() {
     } else {
       setPreviewPage(1);
       setPreviewIndex(index);
+    }
+  };
+
+  const handleImportFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
+    if (file.size > MAX_IMPORT_BYTES) {
+      showToast("Pipeline JSON file is too large (max 2 MB).", "error");
+      return;
+    }
+
+    setImporting(true);
+    try {
+      const text = await file.text();
+      let raw: unknown;
+      try {
+        raw = JSON.parse(text);
+      } catch {
+        showToast("Invalid JSON file: could not parse pipeline definition.", "error");
+        return;
+      }
+
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+        showToast("Invalid pipeline JSON file: expected a JSON object.", "error");
+        return;
+      }
+
+      const imported = await importPipelineJson(raw as PipelineImportPayload);
+      showToast(`Imported pipeline "${imported.name}".`, "success");
+      await loadPipelines();
+    } catch (err) {
+      showToast(getErrorMessage(err, "Failed to import pipeline JSON."), "error");
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -204,6 +251,25 @@ export function PipelinesTab() {
       </Section>
 
       <Section n={4} title="Saved pipelines" hint="Reapply or manage the ones you’ve saved.">
+        <div className="mb-3 flex justify-end">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            aria-label="Import pipeline JSON file"
+            onChange={handleImportFile}
+            className="hidden"
+          />
+          <button
+            type="button"
+            disabled={importing}
+            onClick={() => fileInputRef.current?.click()}
+            className="flex items-center gap-1.5 rounded-md border border-app-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-surface-hover disabled:opacity-50"
+          >
+            <LuUpload className="h-3.5 w-3.5" />
+            {importing ? "Importing…" : "Import JSON"}
+          </button>
+        </div>
         {pipelines.length === 0 ? (
           <p className="text-xs text-muted-foreground">
             No pipelines saved yet. Build one above to reuse it here.

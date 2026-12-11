@@ -58,6 +58,9 @@ export {
   checkPipeline,
   checkDraftPipelineSteps,
   applyPipeline,
+  exportPipelineScript,
+  exportPipelineJson,
+  importPipelineJson,
 } from "./pipelines";
 export {
   submitJob,
