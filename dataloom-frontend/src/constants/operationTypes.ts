@@ -67,3 +67,5 @@ export const MATH_TRANSFORM = "mathTransform";
 export const BIN_NUMERIC = "binNumeric";
 /** Text pattern cleaning and capitalization operations */
 export const TEXT_TRANSFORM = "textTransform";
+/** Round, floor, ceil, or truncate numeric column values */
+export const ROUND_NUMERIC = "roundNumeric";
