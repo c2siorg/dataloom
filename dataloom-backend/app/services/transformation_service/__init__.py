@@ -33,6 +33,7 @@ from app.services.transformation_service.numeric import (
     encode_categorical,
     handle_outliers,
     math_transform,
+    rank_numeric,
     scale_numeric,
 )
 from app.services.transformation_service.registry import (
@@ -95,6 +96,7 @@ __all__ = [
     "operation_label",
     "operation_summary",
     "pivot_table",
+    "rank_numeric",
     "rename_column",
     "resolve_transformation",
     "sample_rows",

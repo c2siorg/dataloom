@@ -840,3 +840,92 @@ def bin_numeric(
     result_df = df.copy()
     result_df[target_col] = binned
     return result_df
+
+
+_VALID_RANK_METHODS = {"average", "min", "max", "first", "dense"}
+_VALID_RANK_NA_OPTIONS = {"keep", "top", "bottom"}
+
+
+def rank_numeric(
+    df: pd.DataFrame,
+    column: str,
+    method: str = "average",
+    ascending: bool = True,
+    pct: bool = False,
+    na_option: str = "keep",
+    output_column: str | None = None,
+) -> pd.DataFrame:
+    """Compute numerical ranks or percentile ranks for a numeric column.
+
+    Supports tie-breaking via ``average``, ``min``, ``max``, ``first``, and ``dense``,
+    optional ascending/descending order, percentile scaling (``pct=True``), and
+    missing-value placement (``keep``, ``top``, ``bottom``).
+
+    Args:
+        df: Source DataFrame.
+        column: Numeric column name to rank.
+        method: Tie-breaking method: 'average', 'min', 'max', 'first', or 'dense'.
+        ascending: Whether to rank in ascending order.
+        pct: If True, compute percentile ranks in (0, 1].
+        na_option: How to handle NaN values: 'keep', 'top', or 'bottom'.
+        output_column: Destination column name. Defaults to ``{column}_pct_rank``
+            when ``pct=True`` or ``{column}_rank`` otherwise. Pass the column name
+            itself to overwrite in-place.
+
+    Returns:
+        Transformed DataFrame.
+
+    Raises:
+        TransformationError: If column is missing/non-numeric, parameters are invalid,
+            or output_column collides with an existing column.
+    """
+    column = _resolve_column(df, column)
+    method_str = str(method).lower().strip()
+    if method_str not in _VALID_RANK_METHODS:
+        raise TransformationError(f"Unknown rank method: '{method}'. Supported: {sorted(_VALID_RANK_METHODS)}")
+
+    na_str = str(na_option).lower().strip()
+    if na_str not in _VALID_RANK_NA_OPTIONS:
+        raise TransformationError(f"Unknown na_option: '{na_option}'. Supported: {sorted(_VALID_RANK_NA_OPTIONS)}")
+
+    if output_column is not None:
+        out_col_clean = output_column.strip()
+        if not out_col_clean:
+            raise TransformationError("output_column must not be empty or whitespace only.")
+        if _has_stripped_column(df, out_col_clean) and out_col_clean != column.strip():
+            raise TransformationError(
+                f"Output column '{out_col_clean}' already exists in DataFrame. Please specify a distinct output_column."
+            )
+        target_col = column if out_col_clean == column.strip() else out_col_clean
+    else:
+        suffix = "pct_rank" if pct else "rank"
+        default_col = f"{column}_{suffix}"
+        if _has_stripped_column(df, default_col):
+            raise TransformationError(
+                f"Output column '{default_col}' already exists in DataFrame. Please specify a distinct output_column."
+            )
+        target_col = default_col
+
+    series = df[column]
+    if (
+        pd.api.types.is_bool_dtype(series)
+        or pd.api.types.is_datetime64_any_dtype(series)
+        or pd.api.types.is_timedelta64_dtype(series)
+    ):
+        raise TransformationError(f"Column '{column}' is not a numeric column. Ranking requires numeric data.")
+
+    if pd.api.types.is_numeric_dtype(series):
+        numeric_series = series.astype(float)
+    else:
+        non_null = series.dropna()
+        numeric_series = pd.to_numeric(series, errors="coerce")
+        if not non_null.empty and numeric_series.loc[non_null.index].isna().any():
+            raise TransformationError(f"Column '{column}' contains non-numeric values. Ranking requires numeric data.")
+
+    ranked = numeric_series.rank(method=method_str, ascending=ascending, pct=pct, na_option=na_str)
+    if not pct and method_str in {"min", "max", "first", "dense"}:
+        ranked = ranked.astype("Int64")
+
+    result_df = df.copy()
+    result_df[target_col] = ranked
+    return result_df

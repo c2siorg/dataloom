@@ -67,3 +67,5 @@ export const MATH_TRANSFORM = "mathTransform";
 export const BIN_NUMERIC = "binNumeric";
 /** Text pattern cleaning and capitalization operations */
 export const TEXT_TRANSFORM = "textTransform";
+/** Compute numerical ranks or percentile ranks */
+export const RANK_NUMERIC = "rankNumeric";
