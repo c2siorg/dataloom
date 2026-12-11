@@ -21,6 +21,7 @@ import {
   LuSlidersHorizontal,
   LuSplit,
   LuTable2,
+  LuTags,
 } from "react-icons/lu";
 import FilterForm from "../../forms/FilterForm";
 import SortForm from "../../forms/SortForm";
@@ -44,6 +45,8 @@ import ClipNumericForm from "../../forms/ClipNumericForm";
 import MathTransformForm from "../../forms/MathTransformForm";
 import SplitColumnForm from "../../forms/SplitColumnForm";
 import ConcatColumnsForm from "../../forms/ConcatColumnsForm";
+import BinNumericForm from "../../forms/BinNumericForm";
+import EncodeCategoricalForm from "../../forms/EncodeCategoricalForm";
 import { registerFeature } from "../featureRegistry";
 
 /**
@@ -77,6 +80,12 @@ registerFeature({
     { name: "MathTransformForm", title: "Math Transform", component: MathTransformForm },
     { name: "SplitColumnForm", title: "Split Column", component: SplitColumnForm },
     { name: "ConcatColumnsForm", title: "Concatenate Columns", component: ConcatColumnsForm },
+    { name: "BinNumericForm", title: "Bin Numeric", component: BinNumericForm },
+    {
+      name: "EncodeCategoricalForm",
+      title: "Encode Categorical",
+      component: EncodeCategoricalForm,
+    },
   ],
   menu: [
     // Data ▸ Transform
@@ -288,6 +297,28 @@ registerFeature({
       disabledInPreview: true,
       activePanel: "ConcatColumnsForm",
       hover: "Combine two or more columns into a new column with a separator.",
+    },
+    {
+      ribbon: "Data",
+      group: "Transform",
+      order: 18,
+      label: "Bin Numeric",
+      icon: LuSlidersHorizontal,
+      action: { togglePanel: "BinNumericForm" },
+      disabledInPreview: true,
+      activePanel: "BinNumericForm",
+      hover: "Discretize numeric values into equal-width, quantile, or custom bins.",
+    },
+    {
+      ribbon: "Data",
+      group: "Transform",
+      order: 19,
+      label: "Encode",
+      icon: LuTags,
+      action: { togglePanel: "EncodeCategoricalForm" },
+      disabledInPreview: true,
+      activePanel: "EncodeCategoricalForm",
+      hover: "Encode categorical values using one-hot, label, or frequency encoding.",
     },
     // Data ▸ Query
     {
