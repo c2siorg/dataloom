@@ -14,10 +14,14 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pyarrow as pa
+import pyarrow.parquet as pq
 
 
 @dataclass(frozen=True)
@@ -279,8 +283,64 @@ def _write_xlsx(df: pd.DataFrame, path: Path, *_ignored) -> None:
 # --- Parquet --------------------------------------------------------------
 
 
+_MIXED_COLUMN_METADATA_KEY = b"dataloom.mixed_columns"
+_MIXED_VALUE_PREFIX = "__dataloom_mixed_v1__:"
+
+
+def _encode_mixed_value(value) -> str | None:
+    """Encode a scalar with its type so a mixed object column can round-trip."""
+    if value is None or value is pd.NA or value is pd.NaT:
+        return None
+    if isinstance(value, np.generic):
+        value = value.item()
+    if isinstance(value, bool):
+        kind, encoded = "bool", value
+    elif isinstance(value, int):
+        kind, encoded = "int", value
+    elif isinstance(value, float):
+        kind, encoded = "float", value
+    elif isinstance(value, str):
+        kind, encoded = "str", value
+    elif isinstance(value, datetime):
+        kind, encoded = "datetime", value.isoformat()
+    elif isinstance(value, date):
+        kind, encoded = "date", value.isoformat()
+    elif isinstance(value, Decimal):
+        kind, encoded = "decimal", str(value)
+    else:
+        kind, encoded = "str", str(value)
+    return _MIXED_VALUE_PREFIX + json.dumps({"type": kind, "value": encoded})
+
+
+def _decode_mixed_value(value):
+    """Decode a tagged mixed-column value written by :func:`_write_parquet`."""
+    if not isinstance(value, str) or not value.startswith(_MIXED_VALUE_PREFIX):
+        return value
+    encoded = json.loads(value[len(_MIXED_VALUE_PREFIX) :])
+    kind, raw = encoded["type"], encoded["value"]
+    if kind == "bool":
+        return bool(raw)
+    if kind == "int":
+        return int(raw)
+    if kind == "float":
+        return float(raw)
+    if kind == "datetime":
+        return datetime.fromisoformat(raw)
+    if kind == "date":
+        return date.fromisoformat(raw)
+    if kind == "decimal":
+        return Decimal(raw)
+    return raw
+
+
 def _read_parquet(path: Path) -> pd.DataFrame:
-    return pd.read_parquet(path)
+    df = pd.read_parquet(path)
+    metadata = pq.read_schema(path).metadata or {}
+    mixed_columns = json.loads(metadata.get(_MIXED_COLUMN_METADATA_KEY, b"[]"))
+    for column in mixed_columns:
+        if column in df.columns:
+            df[column] = df[column].map(_decode_mixed_value).astype(object)
+    return df
 
 
 def _write_parquet(df: pd.DataFrame, path: Path, *_ignored) -> None:
@@ -296,11 +356,14 @@ def _write_parquet(df: pd.DataFrame, path: Path, *_ignored) -> None:
             try:
                 pa.array(df[column], from_pandas=True)
             except (pa.ArrowException, TypeError, ValueError):
-                coerced[column] = df[column].astype("string")
+                coerced[column] = df[column].map(_encode_mixed_value).astype("string")
                 coerced_columns.append(column)
         if not coerced_columns:
             raise
-        coerced.to_parquet(path, index=False)
+        table = pa.Table.from_pandas(coerced, preserve_index=False)
+        metadata = dict(table.schema.metadata or {})
+        metadata[_MIXED_COLUMN_METADATA_KEY] = json.dumps(coerced_columns).encode()
+        pq.write_table(table.replace_schema_metadata(metadata), path)
 
 
 _FORMATS: dict[str, FileFormat] = {
