@@ -382,6 +382,21 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
         ),
         reusable=True,
     ),
+    OperationType.rankNumeric: TransformationSpec(
+        func="rank_numeric",
+        label="Rank numeric values",
+        params_field="rank_numeric_params",
+        missing_error="Rank numeric parameters required",
+        build_args=lambda d: (
+            d["rank_numeric_params"]["column"],
+            d["rank_numeric_params"].get("method", "average"),
+            d["rank_numeric_params"].get("ascending", True),
+            d["rank_numeric_params"].get("pct", False),
+            d["rank_numeric_params"].get("na_option", "keep"),
+            d["rank_numeric_params"].get("output_column"),
+        ),
+        reusable=True,
+    ),
 }
 
 # Fail loudly at import if a new OperationType is added without a registry entry,
