@@ -94,8 +94,8 @@ async def upload_project(
 ):
     """Upload a new dataset file (CSV, TSV, JSON, XLSX, or Parquet) for a project.
 
-    Validates the file, stores it with a sanitized name, creates a working copy
-    in the same native format, and returns the initial project data.
+    Validates and stores the original file, creates a Parquet working copy,
+    and returns the initial project data.
     """
     logger.info("Upload request: project=%s, file=%s", projectName, file.filename)
     await validate_upload_file(file)
@@ -110,6 +110,12 @@ async def upload_project(
         if e.status_code >= 500:
             ext = Path(file.filename or "").suffix.lower()
             raise HTTPException(status_code=400, detail=f"Could not parse the uploaded {ext} file.") from e
+        raise
+
+    try:
+        await run_in_threadpool(save_table_safe, df, copy_path)
+    except HTTPException:
+        delete_project_files(str(copy_path))
         raise
 
     project = create_project(db, projectName, str(copy_path), projectDescription, current_user.id)
@@ -337,8 +343,9 @@ def export_project(
 ):
     """Download a project's working copy in any supported format.
 
-    Without ``format`` the file is served in its native format (streamed
-    directly). With ``format`` set to a supported extension (e.g. ``csv``,
+    Without ``format`` the file is returned in its original upload format.
+    Legacy ``.xls`` uploads are exported as ``.xlsx`` because that format is
+    read-only. With ``format`` set to a supported extension (e.g. ``csv``,
     ``json``), the working copy is converted to that format on the fly.
 
     For CSV/TSV targets the delimited-text options customize the output:
@@ -355,8 +362,8 @@ def export_project(
         include_header,
         encoding,
     )
-    source_fmt = get_format(project.file_path)
-    target_fmt = source_fmt
+    source_fmt = get_format(get_original_path(project.file_path))
+    target_fmt = get_format_for_extension("xlsx") if source_fmt.extension == ".xls" else source_fmt
 
     if fmt is not None:
         try:
@@ -374,7 +381,12 @@ def export_project(
     # cells are neutralised on the way out (see sanitize_formula_cells), so
     # they always go through the read-and-write conversion below.
     sanitize = target_fmt.extension in SPREADSHEET_EXPORT_EXTENSIONS
-    native = not sanitize and target_fmt.extension == source_fmt.extension and not write_options.has_options()
+    native = (
+        not sanitize
+        and target_fmt.extension == source_fmt.extension
+        and Path(project.file_path).suffix.lower() == target_fmt.extension
+        and not write_options.has_options()
+    )
 
     # Snapshot under the shared read lock. FileResponse streams after we return,
     # so serving the live working copy could tear if a writer starts mid-download.

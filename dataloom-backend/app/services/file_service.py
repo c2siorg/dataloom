@@ -19,8 +19,10 @@ _CHUNK_SIZE = 65_536  # 64 KB
 
 
 def _copy_path_for(original_path: Path) -> Path:
-    """Derive the working-copy path for an original file, preserving its extension."""
-    return original_path.with_name(f"{original_path.stem}_copy{original_path.suffix}")
+    """Derive a Parquet working-copy path that also records the original extension."""
+    if original_path.suffix.lower() == ".parquet":
+        return original_path.with_name(f"{original_path.stem}_copy{original_path.suffix}")
+    return original_path.with_name(f"{original_path.stem}_copy{original_path.suffix}.parquet")
 
 
 def _validated_write(file) -> Path:
@@ -95,11 +97,12 @@ def store_added_file(file) -> Path:
 
 
 def store_upload(file) -> tuple[Path, Path]:
-    """Store an uploaded file and create a working copy in the same format.
+    """Store an upload and return its original and Parquet working-copy paths.
 
-    The working copy keeps the native extension, so revert/undo can re-read
-    the original in its own format. Validation and sanitized-name storage are
-    shared with ``store_added_file`` via ``_validated_write``.
+    The returned working-copy path encodes the original extension before
+    ``.parquet`` so it can be recovered without a database migration.
+    Validation and sanitized-name storage are shared with ``store_added_file``
+    via ``_validated_write``.
 
     Args:
         file: The FastAPI UploadFile object.
@@ -114,17 +117,18 @@ def store_upload(file) -> tuple[Path, Path]:
     original_path = _validated_write(file)
 
     copy_path = _copy_path_for(original_path)
-    shutil.copy2(original_path, copy_path)
 
-    logger.info("Stored upload: original=%s, copy=%s", original_path, copy_path)
+    logger.info("Stored upload paths: original=%s, working_copy=%s", original_path, copy_path)
     return original_path, copy_path
 
 
 def get_original_path(copy_path: str) -> Path:
     """Derive the original file path from a working copy path.
 
-    Strips the ``_copy`` marker while preserving the native extension, so it
-    works for any supported format (``data_copy.xlsx`` -> ``data.xlsx``).
+    New Parquet working copies encode the source extension
+    (``data_copy.csv.parquet`` -> ``data.csv``); Parquet uploads use
+    ``data_copy.parquet``. Legacy working-copy paths
+    (``data_copy.csv`` -> ``data.csv``) remain supported.
 
     Args:
         copy_path: Path to the ``_copy`` working file.
@@ -133,6 +137,14 @@ def get_original_path(copy_path: str) -> Path:
         Path to the original file.
     """
     p = Path(copy_path)
+    if p.suffix.lower() == ".parquet":
+        source_path = p.with_suffix("")
+        if source_path.name.endswith("_copy"):
+            return source_path.with_name(f"{source_path.name.removesuffix('_copy')}{p.suffix}")
+        if source_path.suffix.lower() in {".csv", ".tsv", ".json", ".xls", ".xlsx"} and source_path.stem.endswith(
+            "_copy"
+        ):
+            return source_path.with_name(f"{source_path.stem.removesuffix('_copy')}{source_path.suffix}")
     return p.with_name(f"{p.stem.removesuffix('_copy')}{p.suffix}")
 
 
@@ -208,7 +220,7 @@ def restore_snapshot(snapshot_path: str, working_path: str) -> None:
         working_path: The project's working copy to overwrite.
 
     Raises:
-        OSError: If the copy or the swap fails; the working copy is unchanged.
+        OSError: If copying or atomically replacing the working copy fails.
     """
     working = Path(working_path)
     with tempfile.NamedTemporaryFile(
@@ -273,20 +285,29 @@ def delete_project_snapshots(project_id: uuid.UUID) -> None:
 
 
 def restore_original(original_path: str, working_path: str) -> None:
-    """Replace the working copy with the original uploaded file atomically.
+    """Restore the working copy from the original uploaded file.
 
-    The original file is never modified. Its bytes are copied to a temporary
-    file beside the working copy first, then ``os.replace`` swaps it in.
+    Parquet working copies are rebuilt from the parsed original so their
+    stored dtypes remain stable. Legacy working copies keep the original
+    byte-for-byte restore behavior.
 
     Args:
         original_path: Path to the immutable original uploaded file.
         working_path: Path to the project's working copy.
 
     Raises:
-        OSError: If the copy or the swap fails; the working copy is unchanged.
+        HTTPException: If reading the original or writing the Parquet working
+            copy fails.
+        OSError: If restoring a legacy working copy fails.
     """
     original = Path(original_path)
     working = Path(working_path)
+
+    if working.suffix.lower() == ".parquet":
+        from app.utils.pandas_helpers import read_table_safe, save_table_safe
+
+        save_table_safe(read_table_safe(original), working)
+        return
 
     with tempfile.NamedTemporaryFile(
         dir=working.parent,
