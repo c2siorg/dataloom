@@ -1,6 +1,7 @@
 """Request schemas for transformations: per-operation parameters, TransformationInput and the transform response."""
 
 import math
+import re
 import uuid
 from enum import StrEnum
 from typing import Any
@@ -319,6 +320,48 @@ class TextTransformParams(BaseModel):
     output_column: str | None = None
 
 
+_NESTED_QUANTIFIER_RE = re.compile(r"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)[+*?{]")
+
+
+class RegexAction(StrEnum):
+    """Supported regular-expression actions for text columns."""
+
+    replace = "replace"
+    extract = "extract"
+    match = "match"
+
+
+class RegexTransformParams(BaseModel):
+    """Parameters for regex-based replace, extract, or match on a text column."""
+
+    column: str
+    action: RegexAction = RegexAction.replace
+    pattern: str = Field(min_length=1, max_length=500)
+    replacement: str = ""
+    case_sensitive: bool = True
+    output_column: str | None = None
+
+    @field_validator("pattern")
+    @classmethod
+    def validate_regex_pattern(cls, v: str) -> str:
+        if _NESTED_QUANTIFIER_RE.search(v):
+            raise ValueError("Nested quantifiers in regex pattern are disallowed to prevent backtracking.")
+        try:
+            re.compile(v)
+        except re.error as err:
+            raise ValueError(f"Invalid regular expression: {err}") from err
+        return v
+
+    @model_validator(mode="after")
+    def validate_replacement_template(self):
+        if self.action == RegexAction.replace:
+            try:
+                re.compile(self.pattern).sub(self.replacement, "")
+            except re.error as err:
+                raise ValueError(f"Invalid regex replacement template: {err}") from err
+        return self
+
+
 class TrimWhitespaceParams(BaseModel):
     """Parameters for trimming whitespace from columns."""
 
@@ -472,6 +515,7 @@ class TransformationInput(BaseModel):
     math_transform_params: MathTransformParams | None = None
     bin_numeric_params: BinNumericParams | None = None
     text_transform_params: TextTransformParams | None = None
+    regex_transform_params: RegexTransformParams | None = None
 
 
 class BasicQueryResponse(BaseModel):
