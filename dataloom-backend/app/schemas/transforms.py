@@ -332,6 +332,25 @@ class TextTransformParams(BaseModel):
     output_column: str | None = None
 
 
+class DateComponent(StrEnum):
+    """Supported datetime component fields."""
+
+    year = "year"
+    month = "month"
+    day = "day"
+    day_of_week = "day_of_week"
+    hour = "hour"
+    quarter = "quarter"
+
+
+class ExtractDatePartParams(BaseModel):
+    """Parameters for extracting individual date or time components."""
+
+    column: str
+    component: DateComponent = DateComponent.year
+    output_column: str | None = None
+
+
 class TrimWhitespaceParams(BaseModel):
     """Parameters for trimming whitespace from columns."""
 
@@ -565,6 +584,7 @@ class TransformationInput(BaseModel):
     text_transform_params: TextTransformParams | None = None
     split_col_params: SplitColumnParams | None = None
     concat_cols_params: ConcatColumnsParams | None = None
+    extract_date_part_params: ExtractDatePartParams | None = None
 
 
 class BasicQueryResponse(BaseModel):

@@ -56,6 +56,7 @@ class OperationType(StrEnum):
     textTransform = "textTransform"
     splitCol = "splitCol"
     concatCols = "concatCols"
+    extractDatePart = "extractDatePart"
 
 
 class DropDup(StrEnum):
