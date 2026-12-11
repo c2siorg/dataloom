@@ -49,6 +49,7 @@ class OperationType(StrEnum):
     mathTransform = "mathTransform"
     binNumeric = "binNumeric"
     textTransform = "textTransform"
+    extractDatePart = "extractDatePart"
 
 
 class DropDup(StrEnum):
