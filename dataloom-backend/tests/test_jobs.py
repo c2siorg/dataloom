@@ -24,6 +24,8 @@ from app.jobs.registry import PROJECT_GONE
 from app.main import app
 from app.services import job_service, replay_service
 from app.services.auth_service import create_access_token
+from app.services.file_service import get_original_path
+from app.utils.pandas_helpers import read_table_safe
 from app.utils.security import SAFE_TRANSFORMATION_ERROR_DETAIL
 
 TERMINAL = {"succeeded", "failed", "cancelled"}
@@ -280,7 +282,7 @@ class TestRevertJob:
         job = _submit(client, project_id, {"kind": "revert", "checkpoint_id": None}).json()
 
         assert client.get(f"/jobs/{job['id']}").json()["status"] == "succeeded"
-        pd.testing.assert_frame_equal(pd.read_csv(_working_copy(db, project_id)), pd.read_csv(sample_csv))
+        pd.testing.assert_frame_equal(read_table_safe(_working_copy(db, project_id)), read_table_safe(sample_csv))
         assert all(applied for _, _, applied in _log_state(client, project_id))
 
     def test_progress_messages(self, client, project_id, record_progress):
@@ -565,7 +567,7 @@ class TestProjectDeletedMidJob:
 
 class TestRedaction:
     def test_missing_original_file_path_never_reaches_the_client(self, client, db, project_id, monkeypatch):
-        original = Path(str(_working_copy(db, project_id)).replace("_copy", ""))
+        original = get_original_path(str(_working_copy(db, project_id)))
         original.unlink()
         logged = []
         monkeypatch.setattr(runner_module.logger, "exception", lambda *args, **kwargs: logged.append(args))

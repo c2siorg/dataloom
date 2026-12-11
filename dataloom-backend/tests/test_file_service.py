@@ -120,6 +120,12 @@ class TestCopyOriginalPaths:
         original = Path(f"/uploads/x_report{ext}")
         assert get_original_path(str(_copy_path_for(original))) == original
 
+    def test_original_recovered_from_dotted_parquet_upload_name(self):
+        assert get_original_path("/uploads/my_copy.v1_copy.parquet") == Path("/uploads/my_copy.v1.parquet")
+
+    def test_original_recovered_from_dotted_source_extension(self):
+        assert get_original_path("/uploads/my_copy.v1_copy.csv.parquet") == Path("/uploads/my_copy.v1.csv")
+
     @pytest.mark.parametrize("ext", [".csv", ".tsv", ".json", ".xls", ".xlsx", ".parquet"])
     def test_legacy_copy_paths_remain_supported(self, ext):
         assert get_original_path(f"/uploads/legacy_copy{ext}") == Path(f"/uploads/legacy{ext}")

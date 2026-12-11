@@ -139,9 +139,12 @@ def get_original_path(copy_path: str) -> Path:
     p = Path(copy_path)
     if p.suffix.lower() == ".parquet":
         source_path = p.with_suffix("")
-        source_stem, separator, source_ext = source_path.name.rpartition(".")
-        if separator and source_stem.endswith("_copy"):
-            return source_path.with_name(f"{source_stem.removesuffix('_copy')}.{source_ext}")
+        if source_path.name.endswith("_copy"):
+            return source_path.with_name(f"{source_path.name.removesuffix('_copy')}{p.suffix}")
+        if source_path.suffix.lower() in {".csv", ".tsv", ".json", ".xls", ".xlsx"} and source_path.stem.endswith(
+            "_copy"
+        ):
+            return source_path.with_name(f"{source_path.stem.removesuffix('_copy')}{source_path.suffix}")
     return p.with_name(f"{p.stem.removesuffix('_copy')}{p.suffix}")
 
 
