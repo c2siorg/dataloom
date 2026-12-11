@@ -482,6 +482,13 @@ def change_cell_value(
             f"Cannot store {value!r} in column '{column_name}' ({df[column_name].dtype})."
         ) from exc
 
+    if pd.api.types.is_object_dtype(col_dtype) or isinstance(col_dtype, pd.StringDtype):
+        non_null = df[column_name].dropna()
+        if len(non_null) and non_null.map(lambda cell: isinstance(cell, str)).all():
+            numeric = pd.to_numeric(non_null, errors="coerce")
+            if numeric.notna().all():
+                df[column_name] = pd.to_numeric(df[column_name], errors="coerce")
+
     return df
 
 
