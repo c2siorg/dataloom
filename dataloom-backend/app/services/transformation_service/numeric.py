@@ -1,6 +1,7 @@
 """Numeric and feature transforms: outliers, scaling, clipping, encoding, math functions and binning."""
 
 import math
+from decimal import ROUND_CEILING, ROUND_DOWN, ROUND_FLOOR, ROUND_HALF_EVEN, Decimal, localcontext
 
 import numpy as np
 import pandas as pd
@@ -997,4 +998,98 @@ def rank_numeric(
 
     result_df = df.copy()
     result_df[target_col] = ranked
+    return result_df
+
+
+def round_numeric(
+    df: pd.DataFrame,
+    column: str,
+    mode: str = "round",
+    decimals: int = 0,
+    output_column: str | None = None,
+) -> pd.DataFrame:
+    """Round, floor, ceil, or truncate numeric column values to a target decimal precision.
+
+    Args:
+        df: Source DataFrame.
+        column: Numeric column name to transform.
+        mode: Rounding mode: 'round', 'floor', 'ceil', or 'trunc'.
+        decimals: Number of decimal places (-6 to 12). Defaults to 0.
+        output_column: Destination column name. If omitted, transforms in-place.
+
+    Returns:
+        Transformed DataFrame.
+
+    Raises:
+        TransformationError: If column is missing, non-numeric, contains inf/-inf,
+            mode/decimals are invalid, or output_column collides.
+    """
+    column = _resolve_column(df, column)
+
+    valid_modes = {"round", "floor", "ceil", "trunc"}
+    mode_str = str(mode).lower().strip()
+    if mode_str not in valid_modes:
+        raise TransformationError(f"Unknown rounding mode: '{mode}'. Supported modes: {sorted(valid_modes)}")
+
+    if isinstance(decimals, bool) or not isinstance(decimals, int) or decimals < -6 or decimals > 12:
+        raise TransformationError(f"decimals must be an integer between -6 and 12, got: {decimals}")
+
+    series = df[column]
+    if pd.api.types.is_bool_dtype(series):
+        raise TransformationError(f"Column '{column}' is boolean. Rounding requires a numeric column.")
+    if pd.api.types.is_datetime64_any_dtype(series.dtype) or pd.api.types.is_timedelta64_dtype(series.dtype):
+        raise TransformationError(f"Column '{column}' is datetime or timedelta. Rounding requires a numeric column.")
+
+    if not pd.api.types.is_numeric_dtype(series):
+        non_null_raw = series.dropna()
+        if non_null_raw.empty and not series.empty:
+            raise TransformationError(f"Column '{column}' does not contain numeric data.")
+        try:
+            pd.to_numeric(non_null_raw, errors="raise")
+        except (ValueError, TypeError) as err:
+            raise TransformationError(
+                f"Column '{column}' is not numeric. Rounding requires an integer or float column."
+            ) from err
+        series_numeric = pd.to_numeric(series, errors="coerce")
+    else:
+        series_numeric = series
+
+    target_col = _resolve_output_column(df, column, output_column)
+
+    non_null = series_numeric.dropna()
+    if not non_null.empty and np.isinf(non_null.astype(float)).any():
+        raise TransformationError(f"Column '{column}' contains infinite values. Rounding requires finite numbers.")
+
+    is_int_input = pd.api.types.is_integer_dtype(series_numeric)
+    rounding_map = {"round": ROUND_HALF_EVEN, "floor": ROUND_FLOOR, "ceil": ROUND_CEILING, "trunc": ROUND_DOWN}
+    quantum = Decimal(f"1e{-decimals}")
+    rm = rounding_map[mode_str]
+    if is_int_input and decimals >= 0:
+        computed = series_numeric.copy()
+    elif is_int_input:
+        dtype = series_numeric.dtype
+        bounds = np.iinfo(getattr(dtype, "numpy_dtype", dtype))
+
+        def round_integer(value):
+            if pd.isna(value):
+                return pd.NA
+            rounded = int(Decimal(int(value)).quantize(quantum, rounding=rm))
+            if not bounds.min <= rounded <= bounds.max:
+                raise TransformationError(f"Rounded value is outside the range of {dtype}.")
+            return rounded
+
+        computed = pd.Series([round_integer(v) for v in series_numeric], index=series.index, dtype=dtype)
+    elif decimals == 0:
+        np_fn = {"round": np.rint, "floor": np.floor, "ceil": np.ceil, "trunc": np.trunc}[mode_str]
+        computed = np_fn(series_numeric.astype(float))
+    else:
+        # A finite float64 can have 309 integer digits, plus up to 12 decimal places.
+        with localcontext() as context:
+            context.prec = 309 + max(decimals, 0)
+            computed = series_numeric.astype(float).map(
+                lambda v: float(Decimal(str(v)).quantize(quantum, rounding=rm)) if pd.notna(v) else float("nan")
+            )
+
+    result_df = df.copy()
+    result_df[target_col] = computed
     return result_df
