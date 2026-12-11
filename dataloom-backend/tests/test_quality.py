@@ -468,3 +468,23 @@ class TestQualityEndpoint:
     def test_requires_auth(self, anon_client, project_id):
         response = anon_client.post(f"/projects/{project_id}/quality")
         assert response.status_code == 401
+
+
+def test_quality_handles_mixed_timezone_text_column():
+    from app.services.quality_service import assess_quality
+
+    df = pd.DataFrame(
+        {
+            "ts": [
+                "2024-01-01T00:00:00Z",
+                "2024-01-02T00:00:00+02:00",
+                "2024-01-03T00:00:00Z",
+                "2024-01-04T00:00:00+02:00",
+                "2024-01-05T00:00:00Z",
+                "pending",
+            ]
+        }
+    )
+    report = assess_quality(df)
+    assert report is not None
+    assert any(issue["column"] == "ts" for issue in report["issues"])
