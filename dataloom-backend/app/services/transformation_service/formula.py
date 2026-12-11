@@ -260,8 +260,9 @@ def add_formula_column(df: pd.DataFrame, column_name: str, expression: str) -> p
 
     Raises:
         TransformationError: If the target name is blank, already exists, the
-            formula cannot be evaluated against the dataset, or its integer
-            result overflows the 64-bit range.
+            formula cannot be evaluated against the dataset, its integer
+            result overflows the 64-bit range, or its result is a complex
+            number, which cannot be stored.
         HTTPException: If the formula fails validation — empty, dangerous,
             unparseable, or referencing an unknown column.
     """
@@ -285,6 +286,16 @@ def add_formula_column(df: pd.DataFrame, column_name: str, expression: str) -> p
 
     if isinstance(result, pd.DataFrame):
         raise TransformationError("Formula must produce a single column of values")
+
+    # A complex result has no storable form: the working copy is CSV, so the
+    # values come back as their string form on reload and the numeric result
+    # is silently destroyed. Reject it, mirroring math_transform refusing
+    # sqrt of negatives rather than producing an unusable column.
+    if isinstance(result, pd.Series):
+        if pd.api.types.is_complex_dtype(result.dtype):
+            raise TransformationError("Formula result is a complex number, which cannot be stored")
+    elif isinstance(result, complex):
+        raise TransformationError("Formula result is a complex number, which cannot be stored")
 
     _reject_formula_int_overflow(df, expr, result)
 
