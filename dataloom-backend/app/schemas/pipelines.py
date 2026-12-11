@@ -90,6 +90,38 @@ class PipelineCompatibilityResponse(BaseModel):
     reason: str | None = None
 
 
+class PipelineExportJson(BaseModel):
+    """Portable JSON representation of a saved pipeline."""
+
+    version: int = 1
+    name: str
+    description: str | None = None
+    steps: list[PipelineStepResponse]
+
+
+class PipelineImportRequest(BaseModel):
+    """Request to import a pipeline from an exported JSON definition."""
+
+    version: int = Field(default=1, ge=1, le=1)
+    name: str
+    description: str | None = None
+    steps: list[PipelineStepInput]
+
+    @field_validator("name")
+    @classmethod
+    def name_must_not_be_blank(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("Pipeline name must not be empty")
+        return v.strip()
+
+    @field_validator("steps")
+    @classmethod
+    def steps_must_not_be_empty(cls, v: list[PipelineStepInput]) -> list[PipelineStepInput]:
+        if not v:
+            raise ValueError("At least one step is required")
+        return v
+
+
 class JobKind(StrEnum):
     """The kinds of slow work that run as a Job. Each has one JOB_REGISTRY entry."""
 

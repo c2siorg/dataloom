@@ -381,3 +381,218 @@ class TestCommitUndoableChange:
         assert Path(project.file_path).read_bytes() == original_bytes
         assert db.query(models.ProjectChangeLog).filter_by(project_id=project.project_id).count() == 0
         assert db.query(models.UndoStep).filter_by(project_id=project.project_id).count() == 0
+
+
+class TestPipelineExport:
+    """Tests for standalone pandas script export and portable JSON round-trip."""
+
+    def test_export_pandas_script_executes_standalone(self, client, project_id, tmp_path):
+        import subprocess
+        import sys
+
+        steps = [
+            {
+                "action_type": "filter",
+                "action_details": {"parameters": {"column": "age", "condition": ">", "value": "25"}},
+            },
+            {
+                "action_type": "fillEmpty",
+                "action_details": {
+                    "fill_empty_params": {"column": "city", "strategy": "custom", "custom_value": "Unknown"}
+                },
+            },
+            {
+                "action_type": "standardizeCase",
+                "action_details": {"standardize_case_params": {"column": "name", "case_type": "upper"}},
+            },
+            {"action_type": "sort", "action_details": {"sort_params": {"column": "age", "ascending": False}}},
+        ]
+        created = _create_pipeline(client, project_id, name='Export "Test" Pipeline', steps=steps)
+        assert created.status_code == 200, created.text
+        pipeline_id = created.json()["id"]
+
+        resp = client.get(f"/pipelines/{pipeline_id}/export/script")
+        assert resp.status_code == 200
+        assert "attachment;" in resp.headers.get("content-disposition", "")
+        script = resp.text
+        assert "import dataloom" not in script
+        assert "from app" not in script
+
+        in_csv = tmp_path / "in.csv"
+        out_csv = tmp_path / "out.csv"
+        script_path = tmp_path / "run_pipeline.py"
+        in_csv.write_text("name,age,city\nalice,30,\nbob,20,Boston\ncharlie,35,Denver\n", encoding="utf-8")
+        script_path.write_text(script, encoding="utf-8")
+
+        proc = subprocess.run(
+            [sys.executable, str(script_path), str(in_csv), str(out_csv)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert proc.returncode == 0, proc.stderr
+
+        result = pd.read_csv(out_csv)
+        assert result["name"].tolist() == ["CHARLIE", "ALICE"]
+        assert result["age"].tolist() == [35, 30]
+        assert result["city"].tolist() == ["Denver", "Unknown"]
+
+    def test_export_and_import_json_round_trip(self, client, project_id, target_project_id):
+        steps = [
+            {
+                "action_type": "filter",
+                "action_details": {"parameters": {"column": "age", "condition": ">=", "value": "30"}},
+            },
+            {
+                "action_type": "standardizeCase",
+                "action_details": {"standardize_case_params": {"column": "name", "case_type": "lower"}},
+            },
+            {"action_type": "sort", "action_details": {"sort_params": {"column": "name", "ascending": True}}},
+        ]
+        created = _create_pipeline(client, project_id, name="Round Trip", steps=steps)
+        assert created.status_code == 200
+        pipeline_id = created.json()["id"]
+
+        export_resp = client.get(f"/pipelines/{pipeline_id}/export/json")
+        assert export_resp.status_code == 200
+        exported = export_resp.json()
+        assert exported["version"] == 1
+        assert exported["name"] == "Round Trip"
+        assert [s["action_type"] for s in exported["steps"]] == ["filter", "standardizeCase", "sort"]
+
+        import_resp = client.post(
+            "/pipelines/import",
+            json={
+                "name": exported["name"],
+                "description": exported["description"],
+                "steps": [
+                    {"action_type": s["action_type"], "action_details": s["action_details"]} for s in exported["steps"]
+                ],
+            },
+        )
+        assert import_resp.status_code == 200, import_resp.text
+        reimported = import_resp.json()
+        assert reimported["id"] != pipeline_id
+        assert reimported["name"] == "Round Trip"
+        assert [s["action_type"] for s in reimported["steps"]] == ["filter", "standardizeCase", "sort"]
+        assert reimported["steps"][0]["action_details"] == steps[0]["action_details"]
+
+        apply_resp = client.post(f"/pipelines/{reimported['id']}/apply", json={"project_id": target_project_id})
+        assert apply_resp.status_code == 200, apply_resp.text
+        assert apply_resp.json()["row_count"] >= 1
+
+    @pytest.mark.parametrize(
+        "step",
+        [
+            {
+                "action_type": "scaleNumeric",
+                "action_details": {"scale_numeric_params": {"column": "age", "method": "standard"}},
+            },
+            {
+                "action_type": "scaleNumeric",
+                "action_details": {"scale_numeric_params": {"column": "age", "method": "minmax"}},
+            },
+            {
+                "action_type": "clipNumeric",
+                "action_details": {"clip_numeric_params": {"column": "age", "lower": 22.0, "upper": 32.0}},
+            },
+            {
+                "action_type": "mathTransform",
+                "action_details": {"math_transform_params": {"column": "age", "func": "log1p"}},
+            },
+            {
+                "action_type": "castDataType",
+                "action_details": {"cast_data_type_params": {"column": "age", "target_type": "float"}},
+            },
+            {
+                "action_type": "dropDuplicate",
+                "action_details": {"drop_duplicate": {"columns": "name", "keep": "first"}},
+            },
+            {
+                "action_type": "stringReplace",
+                "action_details": {
+                    "string_replace_params": {"column": "name", "find_value": "a", "replace_value": "A"}
+                },
+            },
+        ],
+    )
+    def test_export_script_matches_in_app_transform(self, client, project_id, tmp_path, step):
+        import subprocess
+        import sys
+
+        import numpy as np
+
+        from app.services.transformation_service import apply_logged_transformation
+
+        created = _create_pipeline(client, project_id, name=r"C:\users\parity\test", steps=[step])
+        assert created.status_code == 200, created.text
+        pipeline_id = created.json()["id"]
+
+        resp = client.get(f"/pipelines/{pipeline_id}/export/script")
+        assert resp.status_code == 200, resp.text
+        script = resp.text
+
+        in_df = pd.DataFrame({"name": ["alice", "bob", "charlie"], "age": [30, 20, 35]})
+        in_csv = tmp_path / "in.csv"
+        out_csv = tmp_path / "out.csv"
+        script_path = tmp_path / "parity.py"
+        in_df.to_csv(in_csv, index=False)
+        script_path.write_text(script, encoding="utf-8")
+
+        proc = subprocess.run(
+            [sys.executable, str(script_path), str(in_csv), str(out_csv)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert proc.returncode == 0, proc.stderr
+
+        script_df = pd.read_csv(out_csv)
+        app_df = apply_logged_transformation(in_df, step["action_type"], step["action_details"])
+        assert np.allclose(script_df["age"].astype(float), app_df["age"].astype(float))
+        assert script_df["name"].tolist() == app_df["name"].tolist()
+
+    def test_export_script_rejects_unsupported_step_and_unsafe_math_func(self, client, project_id):
+        unsupported = _create_pipeline(
+            client,
+            project_id,
+            name="Unsupported",
+            steps=[{"action_type": "melt", "action_details": {"melt_params": {"id_vars": ["name"]}}}],
+        )
+        assert unsupported.status_code == 200
+        resp = client.get(f"/pipelines/{unsupported.json()['id']}/export/script")
+        assert resp.status_code == 400
+        assert "Unsupported operation" in resp.json()["detail"]
+
+        crafted = client.post(
+            "/pipelines/import",
+            json={
+                "name": "Crafted Math",
+                "steps": [
+                    {
+                        "action_type": "mathTransform",
+                        "action_details": {"math_transform_params": {"column": "age", "func": "system('id')"}},
+                    }
+                ],
+            },
+        )
+        assert crafted.status_code == 200
+        resp_crafted = client.get(f"/pipelines/{crafted.json()['id']}/export/script")
+        assert resp_crafted.status_code == 400
+        assert "Unsupported math function" in resp_crafted.json()["detail"]
+
+    def test_import_rejects_non_reusable_step(self, client):
+        resp = client.post(
+            "/pipelines/import",
+            json={
+                "name": "Bad Import",
+                "steps": [{"action_type": "addFile", "action_details": {"file_path": "/tmp/other.csv"}}],
+            },
+        )
+        assert resp.status_code == 400
+        assert "cannot be included in a pipeline" in resp.json()["detail"]
+
+    def test_export_unknown_pipeline_returns_404(self, client):
+        unknown_id = str(uuid.uuid4())
+        assert client.get(f"/pipelines/{unknown_id}/export/script").status_code == 404
+        assert client.get(f"/pipelines/{unknown_id}/export/json").status_code == 404
