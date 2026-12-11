@@ -85,7 +85,17 @@ def apply_filter(df: pd.DataFrame, column: str, condition: str, value: str) -> p
         "<": lambda col, val: df[col < val],
         ">=": lambda col, val: df[col >= val],
         "<=": lambda col, val: df[col <= val],
-        "contains": lambda col, val: df[col.astype(str).str.contains(val, na=False, case=False, regex=False)],
+        "contains": lambda col, val: df[
+            (
+                col.map(
+                    lambda item: str(int(item))
+                    if isinstance(item, float) and item.is_integer()
+                    else str(item)
+                )
+                if pd.api.types.is_numeric_dtype(col.dtype)
+                else col.astype(str)
+            ).str.contains(val, na=False, case=False, regex=False)
+        ],
     }
 
     condition_str = condition.value if hasattr(condition, "value") else str(condition)
@@ -426,6 +436,13 @@ def change_cell_value(
         raise TransformationError(
             f"Cannot store {value!r} in column '{column_name}' ({df[column_name].dtype})."
         ) from exc
+
+    if pd.api.types.is_object_dtype(col_dtype) or isinstance(col_dtype, pd.StringDtype):
+        non_null = df[column_name].dropna()
+        if len(non_null) and non_null.map(lambda cell: isinstance(cell, str)).all():
+            numeric = pd.to_numeric(non_null, errors="coerce")
+            if numeric.notna().all():
+                df[column_name] = pd.to_numeric(df[column_name], errors="coerce")
 
     return df
 
