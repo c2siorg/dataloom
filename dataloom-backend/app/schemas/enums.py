@@ -62,6 +62,7 @@ class OperationType(StrEnum):
     coalesceCols = "coalesceCols"
     roundNumeric = "roundNumeric"
     mapValues = "mapValues"
+    regexTransform = "regexTransform"
 
 
 class DropDup(StrEnum):

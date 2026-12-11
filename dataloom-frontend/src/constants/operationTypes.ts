@@ -83,3 +83,5 @@ export const COALESCE_COLS = "coalesceCols";
 export const ROUND_NUMERIC = "roundNumeric";
 /** Map discrete column values using a lookup dictionary */
 export const MAP_VALUES = "mapValues";
+/** Apply regular-expression replace, extract, or match */
+export const REGEX_TRANSFORM = "regexTransform";

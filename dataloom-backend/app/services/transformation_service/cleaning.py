@@ -3,10 +3,12 @@
 import math
 import numbers
 import re
+import time
 from collections.abc import Callable
 from datetime import date, datetime
 
 import pandas as pd
+import regex
 
 from app.schemas import DateComponent, FillStrategy, TextTransformCase
 from app.services.transformation_service.common import (
@@ -1020,3 +1022,148 @@ def map_values(
     df = df.copy()
     df[target_col] = df[column].map(_map_cell)
     return df
+
+
+REGEX_TIME_BUDGET_SECONDS = 5.0
+
+
+def regex_transform(
+    df: pd.DataFrame,
+    column: str,
+    action: str = "replace",
+    pattern: str = "",
+    replacement: str = "",
+    case_sensitive: bool = True,
+    output_column: str | None = None,
+) -> pd.DataFrame:
+    """Apply regex replace, extract, or match on a text column.
+
+    Supports:
+    - ``replace``: Replace regex matches with ``replacement`` (defaults to in-place).
+    - ``extract``: Extract first capture group (or full match if no groups) into a new column
+      (defaults to ``{column}_extract``); non-matching rows become ``None``.
+    - ``match``: Return boolean match indicator (defaults to ``{column}_match``).
+
+    Evaluation uses the ``regex`` module with a shared per-transform time budget
+    (``REGEX_TIME_BUDGET_SECONDS``) across all rows to protect against catastrophic
+    backtracking.
+
+    Args:
+        df: Source DataFrame.
+        column: Text column name.
+        action: One of ``replace``, ``extract``, or ``match``.
+        pattern: Non-empty regular expression pattern.
+        replacement: Replacement string used when ``action == 'replace'``.
+        case_sensitive: Whether matching is case-sensitive.
+        output_column: Destination column name. Pass column name to overwrite in-place.
+
+    Returns:
+        Transformed DataFrame.
+
+    Raises:
+        TransformationError: If column is missing/non-text, pattern is empty or invalid,
+            replacement template is invalid, evaluation exceeds the time budget,
+            action is unsupported, or output_column collides.
+    """
+    column = _resolve_column(df, column)
+    action_str = str(action).lower().strip()
+    if action_str not in {"replace", "extract", "match"}:
+        raise TransformationError(
+            f"Unknown regex action: '{action}'. Supported actions: ['extract', 'match', 'replace']"
+        )
+
+    if not pattern:
+        raise TransformationError("pattern must not be empty.")
+
+    flags = 0 if case_sensitive else regex.IGNORECASE
+    try:
+        compiled = regex.compile(pattern, flags=flags)
+    except regex.error as err:
+        raise TransformationError(f"Invalid regular expression '{pattern}': {err}") from err
+
+    if action_str == "replace":
+        try:
+            compiled.sub(replacement, "")
+        except regex.error as err:
+            raise TransformationError(f"Invalid regex replacement '{replacement}': {err}") from err
+
+    if output_column is not None:
+        out_col_clean = output_column.strip()
+        if not out_col_clean:
+            raise TransformationError("output_column must not be empty or whitespace only.")
+        if _has_stripped_column(df, out_col_clean) and out_col_clean != column.strip():
+            raise TransformationError(
+                f"Output column '{out_col_clean}' already exists in DataFrame. Please specify a distinct output_column."
+            )
+        target_col = column if out_col_clean == column.strip() else out_col_clean
+    elif action_str == "replace":
+        target_col = column
+    else:
+        default_col = f"{column.strip()}_{action_str}"
+        if _has_stripped_column(df, default_col):
+            raise TransformationError(
+                f"Output column '{default_col}' already exists in DataFrame. Please specify a distinct output_column."
+            )
+        target_col = default_col
+
+    series = df[column]
+    if (
+        pd.api.types.is_bool_dtype(series)
+        or pd.api.types.is_numeric_dtype(series)
+        or pd.api.types.is_datetime64_any_dtype(series)
+        or pd.api.types.is_timedelta64_dtype(series)
+    ):
+        raise TransformationError(
+            f"Column '{column}' is not a text column. Regex transformations require string or object data."
+        )
+
+    non_null = series.dropna()
+    if non_null.empty:
+        result_df = df.copy()
+        if target_col != column:
+            result_df[target_col] = pd.Series(None, index=df.index, dtype=object)
+        return result_df
+
+    deadline = time.monotonic() + REGEX_TIME_BUDGET_SECONDS
+
+    def _remaining_timeout() -> float:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Regex evaluation exceeded the time budget.")
+        return remaining
+
+    def _replace_one(text: str) -> str:
+        return compiled.sub(replacement, text, timeout=_remaining_timeout())
+
+    def _extract_one(text: str) -> str | None:
+        m = compiled.search(text, timeout=_remaining_timeout())
+        if m is None:
+            return None
+        return m.group(1) if m.lastindex else m.group(0)
+
+    def _match_one(text: str) -> bool:
+        return compiled.search(text, timeout=_remaining_timeout()) is not None
+
+    result_df = df.copy()
+    mask = series.notna()
+    result_col = pd.Series(index=series.index, dtype=object)
+
+    if mask.any():
+        str_series = series.loc[mask].astype(str)
+        try:
+            if action_str == "replace":
+                transformed = str_series.map(_replace_one)
+            elif action_str == "extract":
+                transformed = str_series.map(_extract_one)
+            else:
+                transformed = str_series.map(_match_one)
+        except TimeoutError as err:
+            raise TransformationError(
+                f"Regex evaluation timed out after {REGEX_TIME_BUDGET_SECONDS}s on column '{column}'."
+            ) from err
+        except regex.error as err:
+            raise TransformationError(f"Invalid regex replacement '{replacement}': {err}") from err
+        result_col.loc[mask] = transformed
+
+    result_df[target_col] = result_col.where(mask, None)
+    return result_df
