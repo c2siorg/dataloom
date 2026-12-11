@@ -35,4 +35,5 @@ test("operation type constants match backend contract", () => {
   expect(ops.COALESCE_COLS).toBe("coalesceCols");
   expect(ops.ROUND_NUMERIC).toBe("roundNumeric");
   expect(ops.MAP_VALUES).toBe("mapValues");
+  expect(ops.REGEX_TRANSFORM).toBe("regexTransform");
 });

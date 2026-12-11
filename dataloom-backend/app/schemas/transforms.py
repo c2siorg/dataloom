@@ -5,6 +5,7 @@ import uuid
 from enum import StrEnum
 from typing import Any, Literal
 
+import regex
 from pydantic import BaseModel, Field, FiniteFloat, field_validator, model_validator
 
 from app.schemas.enums import AggFunc, DropDup, FillStrategy, FilterCondition, OperationType
@@ -474,6 +475,59 @@ class MapValuesParams(BaseModel):
     output_column: str | None = None
 
 
+class RegexAction(StrEnum):
+    """Supported regular-expression actions for text columns."""
+
+    replace = "replace"
+    extract = "extract"
+    match = "match"
+
+
+def validate_regex_replacement(compiled: regex.Pattern, replacement: str) -> None:
+    """Validate a regex replacement template independently of any matching input.
+
+    ``compiled.sub(replacement, "")`` in the ``regex`` library skips template
+    parsing whenever no match occurs, so invalid escapes or group references
+    would otherwise pass validation on non-matching inputs.
+    """
+    try:
+        items = regex._main._compile_replacement_helper(compiled, replacement)
+    except (regex.error, IndexError) as err:
+        raise ValueError(f"Invalid regex replacement '{replacement}': {err}") from err
+    for item in items:
+        if isinstance(item, int) and (item < 0 or item > compiled.groups):
+            raise ValueError(
+                f"Invalid regex replacement '{replacement}': invalid group reference {item}"
+            )
+
+
+class RegexTransformParams(BaseModel):
+    """Parameters for regex-based replace, extract, or match on a text column."""
+
+    column: str
+    action: RegexAction = RegexAction.replace
+    pattern: str = Field(min_length=1, max_length=500)
+    replacement: str = Field(default="", max_length=500)
+    case_sensitive: bool = True
+    output_column: str | None = None
+
+    @field_validator("pattern")
+    @classmethod
+    def validate_regex_pattern(cls, v: str) -> str:
+        try:
+            regex.compile(v)
+        except regex.error as err:
+            raise ValueError(f"Invalid regular expression: {err}") from err
+        return v
+
+    @model_validator(mode="after")
+    def validate_replacement_template(self):
+        if self.action == RegexAction.replace:
+            flags = 0 if self.case_sensitive else regex.IGNORECASE
+            validate_regex_replacement(regex.compile(self.pattern, flags=flags), self.replacement)
+        return self
+
+
 class TrimWhitespaceParams(BaseModel):
     """Parameters for trimming whitespace from columns."""
 
@@ -721,6 +775,7 @@ class TransformationInput(BaseModel):
     coalesce_cols_params: CoalesceColsParams | None = None
     round_numeric_params: RoundNumericParams | None = None
     map_values_params: MapValuesParams | None = None
+    regex_transform_params: RegexTransformParams | None = None
 
 
 class BasicQueryResponse(BaseModel):
