@@ -73,3 +73,5 @@ export const SPLIT_COLUMN = "splitCol";
 export const CONCAT_COLUMNS = "concatCols";
 /** Extract a component (year, month, day, etc.) from a date column */
 export const EXTRACT_DATE_PART = "extractDatePart";
+/** Compute rolling or cumulative window aggregations */
+export const ROLLING_WINDOW = "rollingWindow";

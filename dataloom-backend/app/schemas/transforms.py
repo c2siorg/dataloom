@@ -351,6 +351,38 @@ class ExtractDatePartParams(BaseModel):
     output_column: str | None = None
 
 
+class RollingAggFunc(StrEnum):
+    """Supported rolling and cumulative window aggregation functions."""
+
+    mean = "mean"
+    sum = "sum"
+    min = "min"
+    max = "max"
+    std = "std"
+    median = "median"
+    cumsum = "cumsum"
+    cummax = "cummax"
+    cummin = "cummin"
+
+
+class RollingWindowParams(BaseModel):
+    """Parameters for computing rolling or cumulative window aggregations on a numeric column."""
+
+    column: str
+    func: RollingAggFunc = RollingAggFunc.mean
+    window_size: int = Field(default=3, ge=1, le=1000)
+    min_periods: int | None = Field(default=None, ge=1, le=1000)
+    center: bool = False
+    output_column: str | None = None
+
+    @model_validator(mode="after")
+    def validate_min_periods(self):
+        cumulative_funcs = {RollingAggFunc.cumsum, RollingAggFunc.cummax, RollingAggFunc.cummin}
+        if self.func not in cumulative_funcs and self.min_periods is not None and self.min_periods > self.window_size:
+            raise ValueError(f"min_periods ({self.min_periods}) cannot exceed window_size ({self.window_size})")
+        return self
+
+
 class TrimWhitespaceParams(BaseModel):
     """Parameters for trimming whitespace from columns."""
 
@@ -585,6 +617,7 @@ class TransformationInput(BaseModel):
     split_col_params: SplitColumnParams | None = None
     concat_cols_params: ConcatColumnsParams | None = None
     extract_date_part_params: ExtractDatePartParams | None = None
+    rolling_window_params: RollingWindowParams | None = None
 
 
 class BasicQueryResponse(BaseModel):
