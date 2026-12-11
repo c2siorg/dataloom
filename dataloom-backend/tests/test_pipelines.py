@@ -382,3 +382,435 @@ class TestCommitUndoableChange:
         assert Path(project.file_path).read_bytes() == original_bytes
         assert db.query(models.ProjectChangeLog).filter_by(project_id=project.project_id).count() == 0
         assert db.query(models.UndoStep).filter_by(project_id=project.project_id).count() == 0
+
+
+class TestPipelineExport:
+    """Tests for standalone pandas script export and portable JSON round-trip."""
+
+    @staticmethod
+    def _exec_script_fn(script: str):
+        ns: dict = {}
+        exec(compile(script, "<exported_pipeline>", "exec"), ns)  # noqa: S102
+        return ns["run_pipeline"]
+
+    def test_export_pandas_script_executes_standalone(self, client, project_id, tmp_path):
+        import subprocess
+        import sys
+
+        from app.services.transformation_service import apply_logged_transformation
+
+        steps = [
+            {
+                "action_type": "filter",
+                "action_details": {"parameters": {"column": "age", "condition": ">", "value": "25"}},
+            },
+            {
+                "action_type": "fillEmpty",
+                "action_details": {"fill_empty_params": {"index": 2, "strategy": "custom", "fill_value": "Unknown"}},
+            },
+            {
+                "action_type": "standardizeCase",
+                "action_details": {"standardize_case_params": {"column": "name", "case_type": "upper"}},
+            },
+            {"action_type": "sort", "action_details": {"sort_params": {"column": "age", "ascending": False}}},
+        ]
+        created = _create_pipeline(client, project_id, name='Export "Test" Pipeline', steps=steps)
+        assert created.status_code == 200, created.text
+        pipeline_id = created.json()["id"]
+
+        resp = client.get(f"/pipelines/{pipeline_id}/export/script")
+        assert resp.status_code == 200, resp.text
+        assert "attachment;" in resp.headers.get("content-disposition", "")
+        script = resp.text
+        assert "import dataloom" not in script
+        assert "from app" not in script
+
+        in_csv = tmp_path / "in.csv"
+        out_csv = tmp_path / "out.csv"
+        script_path = tmp_path / "run_pipeline.py"
+        in_csv.write_text("name,age,city\nalice,30,\nbob,20,Boston\ncharlie,35,Denver\n", encoding="utf-8")
+        script_path.write_text(script, encoding="utf-8")
+
+        proc = subprocess.run(
+            [sys.executable, str(script_path), str(in_csv), str(out_csv)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert proc.returncode == 0, proc.stderr
+
+        script_df = pd.read_csv(out_csv)
+        app_df = pd.read_csv(in_csv)
+        for s in steps:
+            app_df = apply_logged_transformation(app_df, s["action_type"], s["action_details"])
+        app_df = app_df.reset_index(drop=True)
+        pd.testing.assert_frame_equal(script_df, app_df, check_dtype=False)
+
+    def test_export_and_import_json_round_trip(self, client, project_id, target_project_id):
+        steps = [
+            {
+                "action_type": "filter",
+                "action_details": {"parameters": {"column": "age", "condition": ">=", "value": "30"}},
+            },
+            {
+                "action_type": "standardizeCase",
+                "action_details": {"standardize_case_params": {"column": "name", "case_type": "lower"}},
+            },
+            {"action_type": "sort", "action_details": {"sort_params": {"column": "name", "ascending": True}}},
+        ]
+        created = _create_pipeline(client, project_id, name="Round Trip", steps=steps)
+        assert created.status_code == 200
+        pipeline_id = created.json()["id"]
+
+        export_resp = client.get(f"/pipelines/{pipeline_id}/export/json")
+        assert export_resp.status_code == 200
+        exported = export_resp.json()
+        assert exported["version"] == 1
+        assert exported["name"] == "Round Trip"
+        assert [s["action_type"] for s in exported["steps"]] == ["filter", "standardizeCase", "sort"]
+
+        import_resp = client.post(
+            "/pipelines/import",
+            json={
+                "name": exported["name"],
+                "description": exported["description"],
+                "steps": [
+                    {"action_type": s["action_type"], "action_details": s["action_details"]} for s in exported["steps"]
+                ],
+            },
+        )
+        assert import_resp.status_code == 200, import_resp.text
+        reimported = import_resp.json()
+        assert reimported["id"] != pipeline_id
+        assert reimported["name"] == "Round Trip"
+        assert [s["action_type"] for s in reimported["steps"]] == ["filter", "standardizeCase", "sort"]
+        assert reimported["steps"][0]["action_details"] == steps[0]["action_details"]
+
+        apply_resp = client.post(f"/pipelines/{reimported['id']}/apply", json={"project_id": target_project_id})
+        assert apply_resp.status_code == 200, apply_resp.text
+        assert apply_resp.json()["row_count"] >= 1
+
+    @pytest.mark.parametrize(
+        "step",
+        [
+            {
+                "action_type": "filter",
+                "action_details": {"parameters": {"column": "name", "condition": "=", "value": "BOB"}},
+            },
+            {
+                "action_type": "filter",
+                "action_details": {"parameters": {"column": "name", "condition": "!=", "value": "BOB"}},
+            },
+            {
+                "action_type": "filter",
+                "action_details": {"parameters": {"column": "name", "condition": "contains", "value": "LIC"}},
+            },
+            {
+                "action_type": "filter",
+                "action_details": {"parameters": {"column": "active", "condition": "=", "value": "yes"}},
+            },
+            {
+                "action_type": "filter",
+                "action_details": {"parameters": {"column": "name", "condition": ">", "value": "bob"}},
+            },
+            {
+                "action_type": "fillEmpty",
+                "action_details": {"fill_empty_params": {"index": 2, "strategy": "custom", "fill_value": "Unknown"}},
+            },
+            {
+                "action_type": "fillEmpty",
+                "action_details": {"fill_empty_params": {"index": None, "strategy": "custom", "fill_value": "0"}},
+            },
+            {"action_type": "fillEmpty", "action_details": {"fill_empty_params": {"index": 1, "strategy": "mean"}}},
+            {"action_type": "fillEmpty", "action_details": {"fill_empty_params": {"index": 1, "strategy": "median"}}},
+            {"action_type": "fillEmpty", "action_details": {"fill_empty_params": {"index": 2, "strategy": "ffill"}}},
+            {
+                "action_type": "standardizeCase",
+                "action_details": {"standardize_case_params": {"column": "name", "case_type": "sentence"}},
+            },
+            {
+                "action_type": "standardizeCase",
+                "action_details": {"standardize_case_params": {"column": "name", "case_type": "title"}},
+            },
+            {
+                "action_type": "castDataType",
+                "action_details": {"cast_data_type_params": {"column": "flag_str", "target_type": "boolean"}},
+            },
+            {
+                "action_type": "castDataType",
+                "action_details": {"cast_data_type_params": {"column": "age", "target_type": "float"}},
+            },
+            {
+                "action_type": "scaleNumeric",
+                "action_details": {"scale_numeric_params": {"column": "age", "method": "standard"}},
+            },
+            {
+                "action_type": "scaleNumeric",
+                "action_details": {"scale_numeric_params": {"column": "age", "method": "minmax"}},
+            },
+            {
+                "action_type": "scaleNumeric",
+                "action_details": {"scale_numeric_params": {"column": "const", "method": "minmax"}},
+            },
+            {
+                "action_type": "scaleNumeric",
+                "action_details": {"scale_numeric_params": {"column": "const", "method": "standard"}},
+            },
+            {
+                "action_type": "scaleNumeric",
+                "action_details": {"scale_numeric_params": {"column": "const", "method": "robust"}},
+            },
+            {
+                "action_type": "scaleNumeric",
+                "action_details": {"scale_numeric_params": {"column": "const", "method": "maxabs"}},
+            },
+            {
+                "action_type": "clipNumeric",
+                "action_details": {"clip_numeric_params": {"column": "age", "lower": 22.0, "upper": 32.0}},
+            },
+            {
+                "action_type": "mathTransform",
+                "action_details": {"math_transform_params": {"column": "age", "func": "log1p"}},
+            },
+            {
+                "action_type": "mathTransform",
+                "action_details": {"math_transform_params": {"column": "age", "func": "abs"}},
+            },
+            {
+                "action_type": "dropDuplicate",
+                "action_details": {"drop_duplicate": {"columns": "name", "keep": "first"}},
+            },
+            {
+                "action_type": "stringReplace",
+                "action_details": {
+                    "string_replace_params": {"column": "name", "find_value": "o", "replace_value": "O"}
+                },
+            },
+            {
+                "action_type": "sort",
+                "action_details": {
+                    "sort_params": {
+                        "criteria": [
+                            {"column": "age", "ascending": False},
+                            {"column": "name", "ascending": True},
+                        ]
+                    }
+                },
+            },
+        ],
+    )
+    def test_export_script_matches_in_app_transform(self, client, project_id, step):
+        from app.services.transformation_service import apply_logged_transformation
+
+        created = _create_pipeline(client, project_id, name=r"C:\users\parity\test", steps=[step])
+        assert created.status_code == 200, created.text
+        resp = client.get(f"/pipelines/{created.json()['id']}/export/script")
+        assert resp.status_code == 200, resp.text
+
+        in_df = pd.DataFrame(
+            {
+                "name": [" alice. next", "bob", "o'neil 3rd", None, "Bob"],
+                "age": [30.0, 20.0, 35.0, float("nan"), 20.0],
+                "city": ["NY", None, "LA", "SF", None],
+                "const": [5.0, 5.0, float("nan"), 5.0, 5.0],
+                "active": [True, False, True, False, True],
+                "flag_str": ["yes", "no", "true", "", "FALSE"],
+            }
+        )
+        run_pipeline = self._exec_script_fn(resp.text)
+        script_df = run_pipeline(in_df).reset_index(drop=True)
+        app_df = apply_logged_transformation(in_df, step["action_type"], step["action_details"]).reset_index(drop=True)
+        pd.testing.assert_frame_equal(script_df, app_df, check_dtype=False)
+
+    @pytest.mark.parametrize(
+        ("step", "bad_df"),
+        [
+            (
+                {
+                    "action_type": "castDataType",
+                    "action_details": {"cast_data_type_params": {"column": "txt", "target_type": "integer"}},
+                },
+                pd.DataFrame({"txt": ["abc", "12"]}),
+            ),
+            (
+                {
+                    "action_type": "castDataType",
+                    "action_details": {"cast_data_type_params": {"column": "txt", "target_type": "float"}},
+                },
+                pd.DataFrame({"txt": ["abc", "1.5"]}),
+            ),
+            (
+                {
+                    "action_type": "castDataType",
+                    "action_details": {"cast_data_type_params": {"column": "txt", "target_type": "datetime"}},
+                },
+                pd.DataFrame({"txt": ["not-a-date", "2024-01-01"]}),
+            ),
+            (
+                {
+                    "action_type": "castDataType",
+                    "action_details": {"cast_data_type_params": {"column": "txt", "target_type": "boolean"}},
+                },
+                pd.DataFrame({"txt": ["maybe", "yes"]}),
+            ),
+            (
+                {
+                    "action_type": "scaleNumeric",
+                    "action_details": {"scale_numeric_params": {"column": "txt", "method": "standard"}},
+                },
+                pd.DataFrame({"txt": ["abc", "def"]}),
+            ),
+            (
+                {
+                    "action_type": "mathTransform",
+                    "action_details": {"math_transform_params": {"column": "num", "func": "log"}},
+                },
+                pd.DataFrame({"num": [0.0, 2.0]}),
+            ),
+            (
+                {
+                    "action_type": "mathTransform",
+                    "action_details": {"math_transform_params": {"column": "num", "func": "sqrt"}},
+                },
+                pd.DataFrame({"num": [-1.0, 4.0]}),
+            ),
+            (
+                {"action_type": "fillEmpty", "action_details": {"fill_empty_params": {"index": 0, "strategy": "mean"}}},
+                pd.DataFrame({"txt": ["a", None]}),
+            ),
+            (
+                {
+                    "action_type": "filter",
+                    "action_details": {"parameters": {"column": "active", "condition": "=", "value": "maybe"}},
+                },
+                pd.DataFrame({"active": [True, False]}),
+            ),
+        ],
+    )
+    def test_export_script_runtime_guards_raise_like_app(self, client, project_id, step, bad_df):
+        from app.services.transformation_service import TransformationError, apply_logged_transformation
+
+        created = _create_pipeline(client, project_id, name="Guard Parity", steps=[step])
+        assert created.status_code == 200, created.text
+        resp = client.get(f"/pipelines/{created.json()['id']}/export/script")
+        assert resp.status_code == 200, resp.text
+
+        with pytest.raises(TransformationError):
+            apply_logged_transformation(bad_df, step["action_type"], step["action_details"])
+
+        run_pipeline = self._exec_script_fn(resp.text)
+        with pytest.raises(ValueError):
+            run_pipeline(bad_df)
+
+    @pytest.mark.parametrize(
+        "action_details",
+        [
+            {"del_col_params": {"index": 1}},
+            {"col_params": {"index": 1}},
+        ],
+    )
+    def test_export_script_del_col_registry_and_legacy_parity(self, client, project_id, tmp_path, action_details):
+        import subprocess
+        import sys
+
+        from app.services.transformation_service import apply_logged_transformation
+
+        step = {"action_type": "delCol", "action_details": action_details}
+        created = _create_pipeline(client, project_id, name="DelCol Parity", steps=[step])
+        assert created.status_code == 200, created.text
+
+        resp = client.get(f"/pipelines/{created.json()['id']}/export/script")
+        assert resp.status_code == 200, resp.text
+
+        in_df = pd.DataFrame({"name": ["alice", "bob"], "age": [30, 20], "city": ["NY", "LA"]})
+        in_csv = tmp_path / "in.csv"
+        out_csv = tmp_path / "out.csv"
+        script_path = tmp_path / "del_col.py"
+        in_df.to_csv(in_csv, index=False)
+        script_path.write_text(resp.text, encoding="utf-8")
+
+        proc = subprocess.run(
+            [sys.executable, str(script_path), str(in_csv), str(out_csv)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert proc.returncode == 0, proc.stderr
+
+        script_df = pd.read_csv(out_csv)
+        app_df = apply_logged_transformation(in_df, "delCol", action_details)
+        assert list(script_df.columns) == list(app_df.columns) == ["name", "city"]
+
+    @pytest.mark.parametrize(
+        ("step", "expected_msg"),
+        [
+            (
+                {"action_type": "melt", "action_details": {"melt_params": {"id_vars": ["name"]}}},
+                "Unsupported operation",
+            ),
+            (
+                {
+                    "action_type": "mathTransform",
+                    "action_details": {"math_transform_params": {"column": "age", "func": "system('id')"}},
+                },
+                "Unsupported math function",
+            ),
+            (
+                {
+                    "action_type": "scaleNumeric",
+                    "action_details": {"scale_numeric_params": {"column": "age", "method": "zscore"}},
+                },
+                "Unsupported scaling method",
+            ),
+            (
+                {
+                    "action_type": "filter",
+                    "action_details": {"parameters": {"column": "name", "condition": "starts_with", "value": "a"}},
+                },
+                "Unsupported filter condition",
+            ),
+            (
+                {"action_type": "sort", "action_details": {"sort_params": {"criteria": [{}]}}},
+                "missing a valid 'column'",
+            ),
+            (
+                {
+                    "action_type": "scaleNumeric",
+                    "action_details": {
+                        "scale_numeric_params": {"column": "age", "method": "minmax", "target_min": None}
+                    },
+                },
+                "finite number",
+            ),
+            ({"action_type": "sample", "action_details": {"sample_params": {"sample_size": None}}}, "positive integer"),
+            (
+                {
+                    "action_type": "fillEmpty",
+                    "action_details": {"fill_empty_params": {"index": 0, "strategy": "custom"}},
+                },
+                "non-empty 'fill_value'",
+            ),
+        ],
+    )
+    def test_export_script_rejects_unsupported_and_malformed_steps(self, client, step, expected_msg):
+        imported = client.post("/pipelines/import", json={"name": "Bad Step", "steps": [step]})
+        assert imported.status_code == 200, imported.text
+        resp = client.get(f"/pipelines/{imported.json()['id']}/export/script")
+        assert resp.status_code == 400, resp.text
+        assert expected_msg in resp.json()["detail"]
+
+    def test_import_rejects_non_reusable_step(self, client):
+        resp = client.post(
+            "/pipelines/import",
+            json={
+                "name": "Bad Import",
+                "steps": [{"action_type": "addFile", "action_details": {"file_path": "/tmp/other.csv"}}],
+            },
+        )
+        assert resp.status_code == 400
+        assert "cannot be included in a pipeline" in resp.json()["detail"]
+
+    def test_export_unknown_pipeline_returns_404(self, client):
+        unknown_id = str(uuid.uuid4())
+        assert client.get(f"/pipelines/{unknown_id}/export/script").status_code == 404
+        assert client.get(f"/pipelines/{unknown_id}/export/json").status_code == 404
