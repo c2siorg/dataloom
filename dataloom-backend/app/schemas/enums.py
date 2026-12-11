@@ -49,6 +49,7 @@ class OperationType(StrEnum):
     mathTransform = "mathTransform"
     binNumeric = "binNumeric"
     textTransform = "textTransform"
+    coalesceCols = "coalesceCols"
 
 
 class DropDup(StrEnum):
