@@ -67,3 +67,5 @@ export const MATH_TRANSFORM = "mathTransform";
 export const BIN_NUMERIC = "binNumeric";
 /** Text pattern cleaning and capitalization operations */
 export const TEXT_TRANSFORM = "textTransform";
+/** Apply regular-expression replace, extract, or match */
+export const REGEX_TRANSFORM = "regexTransform";

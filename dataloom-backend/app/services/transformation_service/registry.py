@@ -382,6 +382,21 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
         ),
         reusable=True,
     ),
+    OperationType.regexTransform: TransformationSpec(
+        func="regex_transform",
+        label="Apply regex transform",
+        params_field="regex_transform_params",
+        missing_error="Regex transform parameters required",
+        build_args=lambda d: (
+            d["regex_transform_params"]["column"],
+            d["regex_transform_params"].get("action", "replace"),
+            d["regex_transform_params"].get("pattern", ""),
+            d["regex_transform_params"].get("replacement", ""),
+            d["regex_transform_params"].get("case_sensitive", True),
+            d["regex_transform_params"].get("output_column"),
+        ),
+        reusable=True,
+    ),
 }
 
 # Fail loudly at import if a new OperationType is added without a registry entry,
