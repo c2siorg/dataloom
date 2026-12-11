@@ -141,3 +141,32 @@ export const previewPipelineStep = async (
   });
   return response.data;
 };
+
+/** Payload for importing a previously exported JSON pipeline definition. */
+export interface PipelineImportPayload {
+  name: string;
+  description?: string | null;
+  steps: PipelineStepInput[];
+}
+
+/** Download a saved pipeline as an executable standalone Python pandas script. */
+export const exportPipelineScript = async (pipelineId: string): Promise<Blob> => {
+  const response = await client.get(`/pipelines/${pipelineId}/export/script`, {
+    responseType: "blob",
+  });
+  return response.data;
+};
+
+/** Download a saved pipeline as a portable JSON definition. */
+export const exportPipelineJson = async (pipelineId: string): Promise<Blob> => {
+  const response = await client.get(`/pipelines/${pipelineId}/export/json`, {
+    responseType: "blob",
+  });
+  return response.data;
+};
+
+/** Import a pipeline from an exported JSON definition. */
+export const importPipelineJson = async (payload: PipelineImportPayload): Promise<Pipeline> => {
+  const response = await client.post("/pipelines/import", payload);
+  return response.data;
+};
