@@ -319,6 +319,21 @@ class TextTransformParams(BaseModel):
     output_column: str | None = None
 
 
+class CoalesceColsParams(BaseModel):
+    """Parameters for coalescing multiple columns into the first non-null value."""
+
+    columns: list[str] = Field(min_length=2)
+    output_column: str
+    drop_source_columns: bool = False
+
+    @field_validator("output_column")
+    @classmethod
+    def output_column_not_blank(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("output_column must not be empty")
+        return v.strip()
+
+
 class TrimWhitespaceParams(BaseModel):
     """Parameters for trimming whitespace from columns."""
 
@@ -472,6 +487,7 @@ class TransformationInput(BaseModel):
     math_transform_params: MathTransformParams | None = None
     bin_numeric_params: BinNumericParams | None = None
     text_transform_params: TextTransformParams | None = None
+    coalesce_cols_params: CoalesceColsParams | None = None
 
 
 class BasicQueryResponse(BaseModel):
