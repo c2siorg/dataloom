@@ -61,6 +61,7 @@ from app.utils.file_formats import (
     get_format,
     get_format_for_extension,
     sanitize_formula_cells,
+    write_plain_parquet,
 )
 from app.utils.logging import get_logger
 from app.utils.pandas_helpers import (
@@ -411,7 +412,10 @@ def export_project(
         if not native:
             if sanitize:
                 df = sanitize_formula_cells(df)
-            save_table_safe(df, Path(tmp_path), write_options)
+            if target_fmt.extension == ".parquet":
+                write_plain_parquet(df, Path(tmp_path))
+            else:
+                save_table_safe(df, Path(tmp_path), write_options)
         return FileResponse(
             tmp_path,
             media_type=target_fmt.media_type,
