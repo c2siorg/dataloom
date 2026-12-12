@@ -587,3 +587,125 @@ def sample_rows(df: pd.DataFrame, sample_size: int, random_seed: int | None = No
         kwargs["random_state"] = random_seed
     sampled = df.sample(**kwargs)
     return sampled.reset_index(drop=True)
+
+
+def _format_cell_for_concat(val: object) -> str | None:
+    """Convert a scalar cell value to text for concat_columns, stripping '.0' on whole-number floats."""
+    if val is None or pd.isna(val):
+        return None
+    if isinstance(val, bool):
+        return str(val)
+    if isinstance(val, float) and val.is_integer():
+        return str(int(val))
+    return str(val)
+
+
+def split_column(
+    df: pd.DataFrame,
+    column: str,
+    delimiter: str,
+    new_columns: list[str],
+    drop_source: bool = False,
+) -> pd.DataFrame:
+    """Split a text column into multiple columns using a literal delimiter."""
+    if not delimiter:
+        raise TransformationError("Delimiter must not be empty.")
+    if len(new_columns) < 2 or len(new_columns) > 20:
+        raise TransformationError("new_columns must contain between 2 and 20 column names.")
+
+    cleaned_names = [c.strip() for c in new_columns]
+    if any(not c for c in cleaned_names):
+        raise TransformationError("new_columns must not contain empty column names.")
+    if len(set(cleaned_names)) != len(cleaned_names):
+        raise TransformationError("new_columns must contain unique column names.")
+
+    col = _resolve_column(df, column)
+    series = df[col]
+    if (
+        pd.api.types.is_numeric_dtype(series.dtype)
+        or pd.api.types.is_bool_dtype(series.dtype)
+        or pd.api.types.is_datetime64_any_dtype(series.dtype)
+        or pd.api.types.is_timedelta64_dtype(series.dtype)
+    ):
+        raise TransformationError(
+            f"Column '{col}' is not a text column. Use Cast Data Type to convert it to string first."
+        )
+
+    existing_stripped = {str(c).strip() for c in df.columns}
+    if drop_source:
+        existing_stripped.discard(col.strip())
+    clashes = [c for c in cleaned_names if c in existing_stripped]
+    if clashes:
+        raise TransformationError(f"Output column(s) {clashes} already exist in dataset.")
+
+    df_out = df.copy()
+    n_parts = len(cleaned_names)
+    str_series = series.where(series.notna(), None)
+    split_parts: list[list[str | None]] = [[] for _ in range(n_parts)]
+    for val in str_series:
+        if val is None or (isinstance(val, float) and pd.isna(val)):
+            for i in range(n_parts):
+                split_parts[i].append(None)
+        else:
+            parts = str(val).split(delimiter, n_parts - 1)
+            for i in range(n_parts):
+                split_parts[i].append(parts[i] if i < len(parts) else None)
+
+    col_idx = list(df_out.columns).index(col)
+    insert_at = col_idx if drop_source else col_idx + 1
+    if drop_source:
+        df_out = df_out.drop(columns=[col])
+
+    for offset, name in enumerate(cleaned_names):
+        df_out.insert(insert_at + offset, name, pd.Series(split_parts[offset], index=df_out.index, dtype=object))
+
+    return df_out
+
+
+def concat_columns(
+    df: pd.DataFrame,
+    columns: list[str],
+    separator: str = "",
+    new_column: str = "concatenated",
+    skip_nulls: bool = True,
+    drop_sources: bool = False,
+) -> pd.DataFrame:
+    """Concatenate two or more columns into a single text column."""
+    if len(columns) < 2:
+        raise TransformationError("Select at least 2 columns to concatenate.")
+    out_name = new_column.strip()
+    if not out_name:
+        raise TransformationError("new_column must not be empty.")
+
+    resolved_cols = [_resolve_column(df, c) for c in columns]
+    existing_stripped = {str(c).strip() for c in df.columns}
+    if drop_sources:
+        for rc in resolved_cols:
+            existing_stripped.discard(rc.strip())
+    if out_name in existing_stripped:
+        raise TransformationError(f"Column '{out_name}' already exists. Please choose a different name.")
+
+    df_out = df.copy()
+    first_idx = min(list(df_out.columns).index(rc) for rc in resolved_cols)
+    last_idx = max(list(df_out.columns).index(rc) for rc in resolved_cols)
+
+    joined: list[str | None] = []
+    for row_vals in zip(*(df_out[rc].tolist() for rc in resolved_cols), strict=True):
+        formatted = [_format_cell_for_concat(v) for v in row_vals]
+        if skip_nulls:
+            non_null = [v for v in formatted if v is not None]
+            joined.append(separator.join(non_null) if non_null else None)
+        else:
+            if any(v is None for v in formatted):
+                joined.append(None)
+            else:
+                joined.append(separator.join(v for v in formatted if v is not None))
+
+    if drop_sources:
+        df_out = df_out.drop(columns=list(dict.fromkeys(resolved_cols)))
+        insert_at = min(first_idx, len(df_out.columns))
+    else:
+        insert_at = last_idx + 1
+
+    df_out.insert(insert_at, out_name, pd.Series(joined, index=df_out.index, dtype=object))
+    return df_out

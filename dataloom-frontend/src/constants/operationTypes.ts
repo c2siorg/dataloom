@@ -67,3 +67,7 @@ export const MATH_TRANSFORM = "mathTransform";
 export const BIN_NUMERIC = "binNumeric";
 /** Text pattern cleaning and capitalization operations */
 export const TEXT_TRANSFORM = "textTransform";
+/** Split a text column into multiple columns by a delimiter */
+export const SPLIT_COLUMN = "splitCol";
+/** Concatenate multiple columns into a single text column */
+export const CONCAT_COLUMNS = "concatCols";

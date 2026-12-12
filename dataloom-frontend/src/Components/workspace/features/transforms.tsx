@@ -40,6 +40,8 @@ import HandleOutliersForm from "../../forms/HandleOutliersForm";
 import ScaleNumericForm from "../../forms/ScaleNumericForm";
 import ClipNumericForm from "../../forms/ClipNumericForm";
 import MathTransformForm from "../../forms/MathTransformForm";
+import SplitColumnForm from "../../forms/SplitColumnForm";
+import ConcatColumnsForm from "../../forms/ConcatColumnsForm";
 import { registerFeature } from "../featureRegistry";
 
 /**
@@ -71,6 +73,8 @@ registerFeature({
     { name: "ScaleNumericForm", title: "Scale Numeric", component: ScaleNumericForm },
     { name: "ClipNumericForm", title: "Clip Numeric", component: ClipNumericForm },
     { name: "MathTransformForm", title: "Math Transform", component: MathTransformForm },
+    { name: "SplitColumnForm", title: "Split Column", component: SplitColumnForm },
+    { name: "ConcatColumnsForm", title: "Concatenate Columns", component: ConcatColumnsForm },
   ],
   menu: [
     // Data ▸ Transform
@@ -117,6 +121,28 @@ registerFeature({
       disabledInPreview: true,
       activePanel: "DropDuplicateForm",
       hover: "Drop duplicate rows from the dataset.",
+    },
+    {
+      ribbon: "Data",
+      group: "Transform",
+      order: 20,
+      label: "Split Col",
+      icon: LuCopyMinus,
+      action: { togglePanel: "SplitColumnForm" },
+      disabledInPreview: true,
+      activePanel: "SplitColumnForm",
+      hover: "Split a text column into multiple columns by a delimiter.",
+    },
+    {
+      ribbon: "Data",
+      group: "Transform",
+      order: 21,
+      label: "Concat Cols",
+      icon: LuCopyMinus,
+      action: { togglePanel: "ConcatColumnsForm" },
+      disabledInPreview: true,
+      activePanel: "ConcatColumnsForm",
+      hover: "Concatenate multiple columns into a single text column.",
     },
     {
       ribbon: "Data",

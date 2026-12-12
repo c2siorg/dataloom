@@ -46,6 +46,8 @@ class OperationType(StrEnum):
     scaleNumeric = "scaleNumeric"
     clipNumeric = "clipNumeric"
     encodeCategorical = "encodeCategorical"
+    splitCol = "splitCol"
+    concatCols = "concatCols"
     mathTransform = "mathTransform"
     binNumeric = "binNumeric"
     textTransform = "textTransform"

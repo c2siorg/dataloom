@@ -158,6 +158,18 @@ export function stepSummary(actionType: string, details: Details): string {
       if (!p?.column) return "";
       return [str(p.column), str(p.method), str(p.action)].filter(Boolean).join(" · ");
     }
+    case OP.SPLIT_COLUMN: {
+      const p = params(details);
+      if (!p?.column) return "";
+      const out = Array.isArray(p.new_columns) ? p.new_columns.map(str).join(", ") : "";
+      return [str(p.column), out && `→ ${out}`].filter(Boolean).join(" ");
+    }
+    case OP.CONCAT_COLUMNS: {
+      const p = params(details);
+      const cols = Array.isArray(p?.columns) ? p.columns.map(str).join(" + ") : "";
+      if (!cols) return "";
+      return [cols, p?.new_column && `→ ${str(p.new_column)}`].filter(Boolean).join(" ");
+    }
     default:
       return "";
   }
