@@ -440,6 +440,66 @@ class SampleParams(BaseModel):
     random_seed: int | None = Field(default=None, ge=0, le=4294967295, description="Optional seed for reproducibility")
 
 
+class SplitColumnParams(BaseModel):
+    """Parameters for splitting a text column into multiple columns by a literal delimiter."""
+
+    column: str
+    delimiter: str
+    new_columns: list[str]
+    drop_source: bool = False
+
+    @field_validator("column")
+    @classmethod
+    def _validate_column(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("column must not be empty")
+        return v
+
+    @field_validator("delimiter")
+    @classmethod
+    def _validate_delimiter(cls, v: str) -> str:
+        if not v:
+            raise ValueError("delimiter must not be empty")
+        return v
+
+    @field_validator("new_columns")
+    @classmethod
+    def _validate_new_columns(cls, v: list[str]) -> list[str]:
+        if len(v) < 2 or len(v) > 20:
+            raise ValueError("new_columns must contain between 2 and 20 column names")
+        cleaned = [c.strip() for c in v]
+        if any(not c for c in cleaned):
+            raise ValueError("new_columns must not contain empty column names")
+        if len(set(cleaned)) != len(cleaned):
+            raise ValueError("new_columns must contain unique column names")
+        return cleaned
+
+
+class ConcatColumnsParams(BaseModel):
+    """Parameters for concatenating multiple columns into a single text column."""
+
+    columns: list[str]
+    separator: str = ""
+    new_column: str
+    skip_nulls: bool = True
+    drop_sources: bool = False
+
+    @field_validator("columns")
+    @classmethod
+    def _validate_columns(cls, v: list[str]) -> list[str]:
+        if len(v) < 2:
+            raise ValueError("columns must contain at least 2 column names")
+        return v
+
+    @field_validator("new_column")
+    @classmethod
+    def _validate_new_column(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("new_column must not be empty")
+        return cleaned
+
+
 class TransformationInput(BaseModel):
     """Unified input for all transformation operations."""
 
@@ -472,6 +532,8 @@ class TransformationInput(BaseModel):
     math_transform_params: MathTransformParams | None = None
     bin_numeric_params: BinNumericParams | None = None
     text_transform_params: TextTransformParams | None = None
+    split_col_params: SplitColumnParams | None = None
+    concat_cols_params: ConcatColumnsParams | None = None
 
 
 class BasicQueryResponse(BaseModel):

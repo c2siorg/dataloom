@@ -55,12 +55,14 @@ from app.services.transformation_service.rows_columns import (
     apply_filter,
     apply_sort,
     change_cell_value,
+    concat_columns,
     delete_column,
     delete_row,
     drop_duplicates,
     drop_na,
     rename_column,
     sample_rows,
+    split_column,
 )
 
 __all__ = [
@@ -96,6 +98,8 @@ __all__ = [
     "operation_summary",
     "pivot_table",
     "rename_column",
+    "split_column",
+    "concat_columns",
     "resolve_transformation",
     "sample_rows",
     "scale_numeric",
