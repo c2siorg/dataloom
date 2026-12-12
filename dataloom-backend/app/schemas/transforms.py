@@ -193,8 +193,8 @@ class ScaleNumericParams(BaseModel):
 
     column: str
     method: ScalingMethod = ScalingMethod.minmax
-    target_min: float = 0.0
-    target_max: float = 1.0
+    target_min: float = Field(default=0.0, allow_inf_nan=False)
+    target_max: float = Field(default=1.0, allow_inf_nan=False)
     output_column: str | None = None
 
     @model_validator(mode="after")

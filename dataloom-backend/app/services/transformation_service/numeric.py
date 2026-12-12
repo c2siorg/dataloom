@@ -198,6 +198,8 @@ def scale_numeric(
     target_min: float = 0.0,
     target_max: float = 1.0,
     output_column: str | None = None,
+    *,
+    validate_new_input: bool = True,
 ) -> pd.DataFrame:
     """Scale and normalize values in a numeric column.
 
@@ -215,6 +217,10 @@ def scale_numeric(
         target_max: Upper bound for 'minmax' scaling (default 1.0).
         output_column: Optional name for a new destination column. If omitted,
             the transformation overwrites the source column in-place.
+        validate_new_input: Reject non-finite or overflowing target bounds
+            for 'minmax'. Replay of an already-recorded step passes
+            ``False`` so a history saved before the check existed still
+            restores as recorded.
 
     Returns:
         New DataFrame with scaled values.
@@ -252,8 +258,19 @@ def scale_numeric(
     if method_str not in valid_methods:
         raise TransformationError(f"Unknown scaling method: '{method}'. Supported methods: {sorted(valid_methods)}")
 
-    if math.isnan(target_min) or math.isnan(target_max):
-        raise TransformationError("target_min and target_max must not be NaN.")
+    # Non-finite bounds poison the minmax arithmetic instead of failing:
+    # an infinite target_max turns the minimum row into NaN (0 * inf) and
+    # every other row into inf, and the result is saved as if it were real
+    # data. Reject NaN and infinity alike. Only minmax reads the bounds,
+    # so the other methods are not validated against them, and recorded
+    # steps replay without the check.
+    if validate_new_input and method_str == "minmax":
+        if not math.isfinite(target_min) or not math.isfinite(target_max):
+            raise TransformationError("target_min and target_max must be finite numbers (no NaN or infinity).")
+        if not math.isfinite(target_max - target_min):
+            # Finite bounds at opposite float extremes still overflow the
+            # range width to inf, corrupting the scaled values the same way.
+            raise TransformationError("target_min and target_max are too far apart: the target range overflows.")
     if method_str == "minmax" and target_min >= target_max:
         raise TransformationError(f"target_min ({target_min}) must be strictly less than target_max ({target_max}).")
 

@@ -1465,3 +1465,16 @@ def test_transform_melt_rejects_empty_value_vars(client, project_id):
     get_response = client.get(f"/projects/get/{project_id}")
     assert get_response.status_code == 200, get_response.text
     assert len(get_response.json()["rows"]) == 4
+
+
+@pytest.mark.parametrize("bound, value", [("target_max", "NaN"), ("target_min", "-Infinity")])
+def test_scale_numeric_rejects_nonfinite_unused_bounds_before_commit(client, project_id, bound, value):
+    response = client.post(
+        f"/projects/{project_id}/transform",
+        json={
+            "operation_type": "scaleNumeric",
+            "scale_numeric_params": {"column": "age", "method": "standard", bound: value},
+        },
+    )
+    assert response.status_code == 422, response.text
+    assert bound in response.text
