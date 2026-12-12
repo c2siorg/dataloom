@@ -488,3 +488,45 @@ class TestPipelineAndHttpLifecycle:
         redone_tier_idx = get_redone.json()["columns"].index("score_tier")
         assert get_redone.json()["rows"][0][redone_tier_idx] == "Bottom"
         assert get_redone.json()["rows"][-1][redone_tier_idx] == "Top"
+
+
+class TestDuplicateLabels:
+    """Duplicate bin labels must be rejected, not crash or mislead."""
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"method": "equal_width", "bins": 2, "labels": ["Low", "Low"]},
+            {"method": "equal_frequency", "bins": 2, "labels": ["Low", "Low"]},
+            {"method": "custom", "custom_edges": [0.0, 50.0, 100.0], "labels": ["Low", "Low"]},
+        ],
+    )
+    def test_duplicate_labels_rejected(self, kwargs):
+        df = pd.DataFrame({"score": [10.0, 20.0, 90.0, 100.0]})
+        with pytest.raises(TransformationError, match="labels must be unique"):
+            bin_numeric(df, column="score", **kwargs)
+
+    def test_http_duplicate_labels_returns_400(self, client: TestClient, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr("os.fsync", lambda fd: None)
+        csv_content = "id,score\n1,10.0\n2,20.0\n3,90.0\n4,100.0\n"
+        files = {"file": ("scores.csv", io.BytesIO(csv_content.encode("utf-8")), "text/csv")}
+        data = {"projectName": "Duplicate Labels", "projectDescription": "Testing binning"}
+        upload_resp = client.post("/projects/upload", files=files, data=data)
+        assert upload_resp.status_code == 200
+        project_id = upload_resp.json()["project_id"]
+
+        resp = client.post(
+            f"/projects/{project_id}/transform",
+            params={"preview": "true"},
+            json={
+                "operation_type": "binNumeric",
+                "bin_numeric_params": {
+                    "column": "score",
+                    "method": "equal_width",
+                    "bins": 2,
+                    "labels": ["Low", "Low"],
+                },
+            },
+        )
+        assert resp.status_code == 400, resp.text
+        assert "labels must be unique" in resp.text

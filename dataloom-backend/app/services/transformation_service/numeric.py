@@ -734,6 +734,14 @@ def bin_numeric(
         if labels is not None and len(labels) != bins:
             raise TransformationError(f"Number of labels ({len(labels)}) must equal bins ({bins})")
 
+    if labels is not None and len(set(labels)) != len(labels):
+        # pandas requires unique labels for ordered bins: equal_width let the
+        # raw ValueError escape (HTTP 500), while equal_frequency blamed
+        # duplicate quantile boundaries. Reject up front with a clear error
+        # for every method, including replayed/logged transformations.
+        duplicates = sorted({label for label in labels if labels.count(label) > 1})
+        raise TransformationError(f"labels must be unique, got duplicates: {duplicates}")
+
     target_col = column
     if output_column is not None:
         out_col_clean = output_column.strip()
