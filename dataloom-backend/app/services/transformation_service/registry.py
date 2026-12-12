@@ -331,6 +331,7 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
             d["scale_numeric_params"].get("output_column"),
         ),
         reusable=True,
+        new_input_guard=True,
     ),
     OperationType.clipNumeric: TransformationSpec(
         func="clip_numeric",
