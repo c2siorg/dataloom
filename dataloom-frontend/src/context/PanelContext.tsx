@@ -22,7 +22,7 @@ export function usePanel(): PanelContextValue {
 }
 
 /** Tracks which side panel (transform form, Logs, Checkpoints) is open in the workspace. */
-export function PanelProvider({ children }: { children: ReactNode }) {
+function PanelStateProvider({ children }: { children: ReactNode }) {
   const [activePanel, setActivePanel] = useState<string | null>(null);
   const [panelProps, setPanelProps] = useState<Record<string, unknown> | undefined>(undefined);
 
@@ -45,4 +45,15 @@ export function PanelProvider({ children }: { children: ReactNode }) {
   );
 
   return <PanelContext.Provider value={value}>{children}</PanelContext.Provider>;
+}
+
+/** Remounts project-specific panels and form state when the workspace changes. */
+export function PanelProvider({
+  children,
+  projectId,
+}: {
+  children: ReactNode;
+  projectId?: string;
+}) {
+  return <PanelStateProvider key={projectId ?? "default"}>{children}</PanelStateProvider>;
 }
