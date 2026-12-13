@@ -346,8 +346,13 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
             d["clip_numeric_params"].get("lower"),
             d["clip_numeric_params"].get("upper"),
             d["clip_numeric_params"].get("output_column"),
+            # Steps recorded before the version marker existed are version 1.
+            d["clip_numeric_params"].get("version", 1),
         ),
         reusable=True,
+        # Legacy (version 1) behaviour applies only to history replay;
+        # pipeline runs on new data get the current behaviour.
+        new_input_guard=True,
     ),
     OperationType.encodeCategorical: TransformationSpec(
         func="encode_categorical",
@@ -536,7 +541,7 @@ def operation_label(action_type: str) -> str:
 
 
 # Set by the server for replay, not something the user chose.
-_INTERNAL_PARAMS = frozenset({"numeric_text"})
+_INTERNAL_PARAMS = frozenset({"numeric_text", "version"})
 
 
 def _summary_value(value: object) -> str:
@@ -577,8 +582,15 @@ def stamp_new_input(action_type: str, action_details: dict) -> dict:
 
     A text-match filter saved without ``numeric_text`` runs with today's
     matching, so it has to be logged that way or a later replay of the log
-    restores different rows.
+    restores different rows. A clip step saved without ``version`` likewise
+    runs with the current out-of-range bound handling, so it is logged as
+    version 2 rather than replaying later as a legacy version 1 step.
     """
+    if action_type == OperationType.clipNumeric:
+        params = action_details.get("clip_numeric_params")
+        if not isinstance(params, dict):
+            return action_details
+        return {**action_details, "clip_numeric_params": {**params, "version": 2}}
     if action_type != OperationType.filter:
         return action_details
     params = action_details.get("parameters")

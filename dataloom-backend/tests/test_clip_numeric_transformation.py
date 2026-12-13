@@ -11,11 +11,14 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from sqlalchemy import select
 
+from app import models
 from app.schemas import (
     ClipNumericParams,
     OperationType,
 )
+from app.services import pipeline_service, project_service
 from app.services.transformation_service import (
     TRANSFORMATION_REGISTRY,
     TransformationError,
@@ -23,6 +26,7 @@ from app.services.transformation_service import (
     clip_numeric,
     operation_summary,
 )
+from app.utils.pandas_helpers import save_table_safe
 
 
 @pytest.fixture
@@ -51,6 +55,30 @@ class TestClipNumericFunctionality:
         result = clip_numeric(df, column="count", lower=2.5, upper=8.5)
         assert result["count"].tolist() == [2.5, 5.0, 8.5]
         assert pd.api.types.is_float_dtype(result["count"])
+
+    def test_integer_column_with_bound_beyond_dtype_range(self):
+        """A finite bound past the integer range clamps to that bound as float."""
+        df = pd.DataFrame({"count": [1, 2]})
+        result = clip_numeric(df, column="count", lower=1e30)
+        assert result["count"].tolist() == [1e30, 1e30]
+        assert pd.api.types.is_float_dtype(result["count"])
+
+        result = clip_numeric(df, column="count", upper=-1e30)
+        assert result["count"].tolist() == [-1e30, -1e30]
+        assert pd.api.types.is_float_dtype(result["count"])
+
+    def test_small_integer_column_bound_does_not_wrap(self):
+        """Clamping int8 values up to 300 must not wrap around to 44."""
+        df = pd.DataFrame({"count": pd.array([1, 2], dtype="int8")})
+        result = clip_numeric(df, column="count", lower=300)
+        assert result["count"].tolist() == [300.0, 300.0]
+
+    def test_integer_column_with_harmless_huge_bound_keeps_dtype(self):
+        """A huge bound that clamps nothing leaves values and dtype alone."""
+        df = pd.DataFrame({"count": [1, 2]})
+        result = clip_numeric(df, column="count", lower=-1e30, upper=1e30)
+        assert result["count"].tolist() == [1, 2]
+        assert pd.api.types.is_integer_dtype(result["count"])
 
     def test_nullable_int64_with_na(self):
         """Verify clipping preserves nullable Int64 dtype and NA values."""
@@ -230,7 +258,8 @@ class TestPipelineAndHttpLifecycle:
 
         payload = {"clip_numeric_params": {"column": "val", "lower": 0.0, "upper": 100.0}}
         args = spec.build_args(payload)
-        assert args == ("val", 0.0, 100.0, None)
+        # A step recorded before the version marker existed replays as version 1.
+        assert args == ("val", 0.0, 100.0, None, 1)
 
     def test_pipeline_replay_apply_logged_transformation(self, sample_numeric_df: pd.DataFrame):
         """Verify apply_logged_transformation re-applies clipping cleanly."""
@@ -238,10 +267,83 @@ class TestPipelineAndHttpLifecycle:
         result = apply_logged_transformation(sample_numeric_df, OperationType.clipNumeric, details)
         assert result["val"].tolist() == [0.0, 0.0, 50.0, 50.0, 50.0]
 
+    def test_legacy_recorded_step_replays_wrapped_result(self):
+        """A pre-fix clip step restores the rows it originally saved."""
+        df = pd.DataFrame({"count": pd.Series([1, 2], dtype="int8")})
+        details = {"clip_numeric_params": {"column": "count", "lower": 300.0}}
+        result = apply_logged_transformation(df, OperationType.clipNumeric, details, replay=True)
+        assert result["count"].tolist() == [44, 44]
+        assert result["count"].dtype == "int8"
+
+    def test_versionless_step_on_new_data_uses_current_behaviour(self):
+        """A pipeline step without a version marker must not wrap or 500.
+
+        The pipeline builder captures clip params without ``version`` and a
+        pipeline run applies them to new data (``replay=False``), so the
+        legacy behaviour is reserved for history replay only.
+        """
+        df = pd.DataFrame({"count": pd.Series([1, 2], dtype="int8")})
+        details = {"clip_numeric_params": {"column": "count", "lower": 300.0}}
+        result = apply_logged_transformation(df, OperationType.clipNumeric, details)
+        assert result["count"].tolist() == [300.0, 300.0]
+
+        df = pd.DataFrame({"count": [1, 2]})
+        details = {"clip_numeric_params": {"column": "count", "lower": 1e30}}
+        result = apply_logged_transformation(df, OperationType.clipNumeric, details)
+        assert result["count"].tolist() == [1e30, 1e30]
+
+    def test_pipeline_run_logs_current_version_for_history_replay(self, db, test_user, tmp_path):
+        """A version-less pipeline clip step replays as it ran, not as legacy.
+
+        The run applies the current behaviour ([300.0, 300.0] on int8), so
+        the logged step must carry version 2; replaying the log as version 1
+        would wrap the bound back to [44, 44] on revert/checkpoint restore.
+        The saved pipeline step itself stays version-less.
+        """
+        path = tmp_path / "counts.csv"
+        save_table_safe(pd.DataFrame({"count": [1, 2]}), path)
+        project = project_service.create_project(db, "p", str(path), "d", test_user.id)
+        details = {"clip_numeric_params": {"column": "count", "lower": 300.0}}
+        pipeline = pipeline_service.create_pipeline_from_steps(db, test_user.id, "clip", None, [])
+        db.add(
+            models.PipelineStep(
+                pipeline_id=pipeline.id, step_order=0, action_type="clipNumeric", action_details=details
+            )
+        )
+        db.commit()
+        db.refresh(pipeline)
+
+        df = pd.DataFrame({"count": pd.Series([1, 2], dtype="int8")})
+        result = pipeline_service.apply_pipeline_to_project(db, project, pipeline, df)
+        assert result["count"].tolist() == [300.0, 300.0]
+
+        logged = db.scalars(select(models.ProjectChangeLog)).one()
+        assert logged.action_details["clip_numeric_params"]["version"] == 2
+        replayed = apply_logged_transformation(df, OperationType.clipNumeric, logged.action_details, replay=True)
+        assert replayed["count"].tolist() == [300.0, 300.0]
+
+        db.refresh(pipeline)
+        assert "version" not in pipeline.steps[0].action_details["clip_numeric_params"]
+
+    def test_client_cannot_choose_legacy_version(self):
+        """``version`` is a recorded-step marker, not a request option."""
+        for version in (1, 0, -7):
+            with pytest.raises(ValidationError):
+                ClipNumericParams(column="count", lower=300.0, version=version)
+
+    def test_new_recorded_step_replays_promoted_result(self):
+        """A step recorded with the current version restores the bound itself."""
+        assert ClipNumericParams(column="count", lower=300.0).version == 2
+        df = pd.DataFrame({"count": pd.Series([1, 2], dtype="int8")})
+        details = {"clip_numeric_params": {"column": "count", "lower": 300.0, "version": 2}}
+        result = apply_logged_transformation(df, OperationType.clipNumeric, details, replay=True)
+        assert result["count"].tolist() == [300.0, 300.0]
+
     def test_operation_summary_formatting(self):
         """Verify operation_summary outputs clean human-readable parameter summary."""
-        details = {"clip_numeric_params": {"column": "score", "lower": 10.0, "upper": 90.0}}
+        details = {"clip_numeric_params": {"column": "score", "lower": 10.0, "upper": 90.0, "version": 2}}
         summary = operation_summary(OperationType.clipNumeric, details)
+        assert "version" not in summary
         assert "column: score" in summary
         assert "lower: 10.0" in summary
         assert "upper: 90.0" in summary
@@ -298,3 +400,26 @@ class TestPipelineAndHttpLifecycle:
         assert redo_resp.status_code == 200
         get_redone = client.get(f"/projects/get/{project_id}")
         assert get_redone.json()["rows"][0][score_idx] == 0.0
+
+    def test_http_integer_column_with_huge_bound(self, client: TestClient, monkeypatch: pytest.MonkeyPatch):
+        """A huge finite bound on an integer column previews instead of 500ing."""
+        monkeypatch.setattr("os.fsync", lambda fd: None)
+        csv_content = "id,count\n1,10\n2,20\n"
+        files = {"file": ("counts.csv", io.BytesIO(csv_content.encode("utf-8")), "text/csv")}
+        data = {"projectName": "Clip Huge Bound", "projectDescription": "Clipping test"}
+        upload_resp = client.post("/projects/upload", files=files, data=data)
+        assert upload_resp.status_code == 200
+        project_id = upload_resp.json()["project_id"]
+
+        preview_resp = client.post(
+            f"/projects/{project_id}/transform",
+            params={"preview": "true"},
+            json={
+                "operation_type": "clipNumeric",
+                "clip_numeric_params": {"column": "count", "lower": 1e30},
+            },
+        )
+        assert preview_resp.status_code == 200
+        count_idx = preview_resp.json()["columns"].index("count")
+        assert preview_resp.json()["rows"][0][count_idx] == 1e30
+        assert preview_resp.json()["rows"][1][count_idx] == 1e30
