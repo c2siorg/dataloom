@@ -343,6 +343,8 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
             d["clip_numeric_params"].get("lower"),
             d["clip_numeric_params"].get("upper"),
             d["clip_numeric_params"].get("output_column"),
+            # Steps recorded before the version marker existed are version 1.
+            d["clip_numeric_params"].get("version", 1),
         ),
         reusable=True,
     ),
@@ -556,7 +558,11 @@ def operation_summary(action_type: str, action_details: dict, max_length: int = 
     if not isinstance(params, dict) or not params:
         return ""
 
-    parts = [f"{key}: {_summary_value(value)}" for key, value in params.items() if value not in (None, "", [], {})]
+    parts = [
+        f"{key}: {_summary_value(value)}"
+        for key, value in params.items()
+        if key != "version" and value not in (None, "", [], {})
+    ]
     summary = ", ".join(parts)
     return summary if len(summary) <= max_length else summary[: max_length - 1] + "…"
 

@@ -353,6 +353,7 @@ def clip_numeric(
     lower: float | None = None,
     upper: float | None = None,
     output_column: str | None = None,
+    version: int = 2,
 ) -> pd.DataFrame:
     """Clamp numeric column values within lower and/or upper bounds.
 
@@ -362,6 +363,10 @@ def clip_numeric(
         lower: Minimum allowable value (values below are clamped to lower).
         upper: Maximum allowable value (values above are clamped to upper).
         output_column: Destination column name. If omitted, transforms in-place.
+        version: Recorded-step version. Version 1 steps (logged before
+            out-of-range bounds were promoted to float) replay with the
+            original cast back to the column dtype, wrapping included, so
+            a saved history restores the rows it originally produced.
 
     Returns:
         Transformed DataFrame.
@@ -425,11 +430,30 @@ def clip_numeric(
         orig_dtype = series.dtype
         lower_is_int = lower is None or float(lower).is_integer()
         upper_is_int = upper is None or float(upper).is_integer()
-        if lower_is_int and upper_is_int:
+        if version < 2 and lower_is_int and upper_is_int:
+            # Replay of a step recorded before the promotion below existed:
+            # reproduce its saved result exactly, wrap and all.
+            clipped = series.clip(lower=lower, upper=upper).astype(orig_dtype)
+            result_df[target_col] = clipped
+            return result_df
+        # A bound past the dtype's own range cannot be stored back into it:
+        # pandas either raises a raw OverflowError/ValueError or wraps the
+        # clamped values around (300 into int8 comes back as 44). Promote to
+        # float, as fractional bounds already do, so the clamped result is
+        # the bound the caller asked for. Bounds beyond the range on the
+        # harmless side (a very low lower bound) clamp nothing and keep the
+        # integer dtype.
+        dtype_info = np.iinfo(getattr(orig_dtype, "numpy_dtype", orig_dtype))
+        bound_out_of_range = (lower is not None and lower > dtype_info.max) or (
+            upper is not None and upper < dtype_info.min
+        )
+        if lower_is_int and upper_is_int and not bound_out_of_range:
             clipped = series.clip(
-                lower=int(lower) if lower is not None else None,
-                upper=int(upper) if upper is not None else None,
+                lower=max(int(lower), dtype_info.min) if lower is not None else None,
+                upper=min(int(upper), dtype_info.max) if upper is not None else None,
             ).astype(orig_dtype)
+        elif bound_out_of_range:
+            clipped = series_numeric.astype(float).clip(lower=lower, upper=upper)
         else:
             clipped = series_numeric.clip(lower=lower, upper=upper)
     else:
