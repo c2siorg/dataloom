@@ -7,6 +7,10 @@ const mockRefreshProject = vi.fn().mockResolvedValue(undefined);
 const mockMarkDataChanged = vi.fn();
 const mockRefreshLogs = vi.fn();
 const mockTransformProject = vi.fn().mockResolvedValue({});
+const mockPendingTransform = {
+  projectId: "proj-1",
+  payload: { operation_type: "filter" },
+};
 
 vi.mock("../api", () => ({
   transformProject: (...args: unknown[]) => mockTransformProject(...args),
@@ -14,14 +18,12 @@ vi.mock("../api", () => ({
 
 vi.mock("../context/ProjectContext", () => ({
   useProjectContext: () => ({
+    projectId: "proj-1",
     confirmPreview: mockConfirmPreview,
     refreshProject: mockRefreshProject,
     markDataChanged: mockMarkDataChanged,
     pageSize: 50,
-    pendingTransform: {
-      projectId: "proj-1",
-      payload: { operation_type: "filter" },
-    },
+    pendingTransform: mockPendingTransform,
   }),
 }));
 
