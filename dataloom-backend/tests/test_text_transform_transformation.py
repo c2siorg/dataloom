@@ -134,6 +134,17 @@ class TestGuardrailsAndEdgeCases:
         with pytest.raises(TransformationError, match="not a text column"):
             text_transform(df, column="dt", mode="alphanumeric_only")
 
+    def test_timedelta_column_rejected(self):
+        """Verify timedelta columns are rejected instead of being rewritten as object text."""
+        df = pd.DataFrame({"duration": pd.to_timedelta(["1 days", "2 days 03:00:00"])})
+        for mode in ("alphanumeric_only", "capitalize"):
+            with pytest.raises(TransformationError, match="not a text column"):
+                text_transform(df, column="duration", mode=mode)
+
+        # The guard must reject before any copy is written, so the input keeps its dtype and values.
+        assert pd.api.types.is_timedelta64_dtype(df["duration"])
+        assert df["duration"].tolist() == pd.to_timedelta(["1 days", "2 days 03:00:00"]).tolist()
+
     def test_alphanumeric_only_strips_underscore(self):
         """Verify alphanumeric_only strips underscores as non-alphanumeric characters."""
         df = pd.DataFrame({"text": ["user_name_123!#", "hello_world"]})
@@ -230,3 +241,27 @@ class TestPipelineAndHttpLifecycle:
         assert redo_resp.status_code == 200
         get_redone = client.get(f"/projects/get/{project_id}")
         assert get_redone.json()["rows"][0][name_idx] == "alicesmith"
+
+    def test_http_timedelta_column_returns_400(self, client: TestClient):
+        """Verify a timedelta column is rejected with a 400 instead of a 200 that flips it to object."""
+        df = pd.DataFrame({"duration": pd.to_timedelta(["1 days", "2 days 03:00:00"])})
+        buffer = io.BytesIO()
+        df.to_parquet(buffer)
+
+        upload_resp = client.post(
+            "/projects/upload",
+            files={"file": ("durations.parquet", buffer.getvalue(), "application/octet-stream")},
+            data={"projectName": "Timedelta Project", "projectDescription": "Dtype guard"},
+        )
+        assert upload_resp.status_code == 200, upload_resp.text
+        project_id = upload_resp.json()["project_id"]
+
+        transform_resp = client.post(
+            f"/projects/{project_id}/transform",
+            json={
+                "operation_type": "textTransform",
+                "text_transform_params": {"column": "duration", "mode": "alphanumeric_only"},
+            },
+        )
+        assert transform_resp.status_code == 400, transform_resp.text
+        assert "not a text column" in transform_resp.json()["detail"]

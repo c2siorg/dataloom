@@ -597,6 +597,7 @@ def text_transform(
         pd.api.types.is_bool_dtype(series)
         or (pd.api.types.is_numeric_dtype(series) and not series.isna().all())
         or pd.api.types.is_datetime64_any_dtype(series)
+        or pd.api.types.is_timedelta64_dtype(series)
     ):
         raise TransformationError(
             f"Column '{column}' is not a text column. Text transformations require string or object data."
