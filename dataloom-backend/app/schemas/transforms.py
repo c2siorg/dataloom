@@ -225,6 +225,12 @@ class ClipNumericParams(BaseModel):
     lower: float | None = None
     upper: float | None = None
     output_column: str | None = None
+    # Recorded-step marker, not a user choice: steps logged before the
+    # out-of-range bound fix carry no version and replay with the old
+    # wrapping behaviour, so saved histories restore as recorded. New
+    # requests always log the current version; a client-supplied older
+    # version is rejected rather than honoured.
+    version: Literal[2] = 2
 
     @model_validator(mode="after")
     def validate_bounds(self):
