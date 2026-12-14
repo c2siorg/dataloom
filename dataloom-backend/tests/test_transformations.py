@@ -160,6 +160,11 @@ class TestFilter:
         assert len(result) == 1
         assert result.iloc[0]["c"] == "a.b"
 
+    def test_filter_contains_numeric_column_with_empty_values(self):
+        df = pd.DataFrame({"qty": [15.0, 27.0, None, 33.0]})
+        result = apply_filter(df, "qty", "contains", "0")
+        assert result.empty
+
     def test_filter_invalid_condition(self, sample_df):
         with pytest.raises(TransformationError, match="Unsupported"):
             apply_filter(sample_df, "name", "invalid", "Alice")
