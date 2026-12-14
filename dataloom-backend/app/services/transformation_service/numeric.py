@@ -1,6 +1,7 @@
 """Numeric and feature transforms: outliers, scaling, clipping, encoding, math functions and binning."""
 
 import math
+from decimal import ROUND_CEILING, ROUND_DOWN, ROUND_FLOOR, ROUND_HALF_EVEN, Decimal, localcontext
 
 import numpy as np
 import pandas as pd
@@ -10,6 +11,7 @@ from app.services.transformation_service.common import (
     _has_stripped_column,
     _is_nullable_integer_dtype,
     _resolve_column,
+    _resolve_output_column,
 )
 from app.utils.logging import get_logger
 
@@ -25,6 +27,8 @@ def handle_outliers(
     lower_percentile: float | None = None,
     upper_percentile: float | None = None,
     flag_column: str | None = None,
+    *,
+    validate_new_input: bool = True,
 ) -> pd.DataFrame:
     """Detect and remediate statistical outliers in a numeric column.
 
@@ -44,6 +48,9 @@ def handle_outliers(
         lower_percentile: Lower quantile for percentile method (default 0.01).
         upper_percentile: Upper quantile for percentile method (default 0.99).
         flag_column: Custom name for the boolean indicator column when action='flag'.
+        validate_new_input: Reject non-finite values. Replay of an
+            already-recorded step passes ``False`` so a history saved before
+            the check existed still restores as recorded.
 
     Returns:
         New transformed DataFrame with outliers remediated.
@@ -91,6 +98,16 @@ def handle_outliers(
             )
 
     non_null = series.dropna()
+    # Non-finite values (inf/-inf) silently corrupt the zscore and percentile
+    # methods: zscore's mean becomes inf and its std NaN, so no value is ever
+    # flagged; percentile's 0.99 quantile is inf itself, so inf is never
+    # above the upper bound. Reject them instead of returning silently wrong
+    # data, mirroring scale_numeric. NaN stays allowed — it is excluded from
+    # the statistics and preserved in place below.
+    if validate_new_input and ((non_null == float("inf")) | (non_null == float("-inf"))).any():
+        raise TransformationError(
+            f"Column '{column}' contains non-finite values (inf or -inf). Outlier detection requires finite values."
+        )
     if len(non_null) < 4:
         logger.warning(
             "Column '%s' has fewer than 4 non-null values (%d); skipping outlier detection.", column, len(non_null)
@@ -181,6 +198,8 @@ def scale_numeric(
     target_min: float = 0.0,
     target_max: float = 1.0,
     output_column: str | None = None,
+    *,
+    validate_new_input: bool = True,
 ) -> pd.DataFrame:
     """Scale and normalize values in a numeric column.
 
@@ -198,6 +217,10 @@ def scale_numeric(
         target_max: Upper bound for 'minmax' scaling (default 1.0).
         output_column: Optional name for a new destination column. If omitted,
             the transformation overwrites the source column in-place.
+        validate_new_input: Reject non-finite or overflowing target bounds
+            for 'minmax'. Replay of an already-recorded step passes
+            ``False`` so a history saved before the check existed still
+            restores as recorded.
 
     Returns:
         New DataFrame with scaled values.
@@ -235,8 +258,19 @@ def scale_numeric(
     if method_str not in valid_methods:
         raise TransformationError(f"Unknown scaling method: '{method}'. Supported methods: {sorted(valid_methods)}")
 
-    if math.isnan(target_min) or math.isnan(target_max):
-        raise TransformationError("target_min and target_max must not be NaN.")
+    # Non-finite bounds poison the minmax arithmetic instead of failing:
+    # an infinite target_max turns the minimum row into NaN (0 * inf) and
+    # every other row into inf, and the result is saved as if it were real
+    # data. Reject NaN and infinity alike. Only minmax reads the bounds,
+    # so the other methods are not validated against them, and recorded
+    # steps replay without the check.
+    if validate_new_input and method_str == "minmax":
+        if not math.isfinite(target_min) or not math.isfinite(target_max):
+            raise TransformationError("target_min and target_max must be finite numbers (no NaN or infinity).")
+        if not math.isfinite(target_max - target_min):
+            # Finite bounds at opposite float extremes still overflow the
+            # range width to inf, corrupting the scaled values the same way.
+            raise TransformationError("target_min and target_max are too far apart: the target range overflows.")
     if method_str == "minmax" and target_min >= target_max:
         raise TransformationError(f"target_min ({target_min}) must be strictly less than target_max ({target_max}).")
 
@@ -441,12 +475,7 @@ def encode_categorical(
         TransformationError: If the column is missing, category count exceeds max_categories in one_hot,
             output column name collides with existing columns, or method is invalid.
     """
-    column_stripped = column.strip()
-    stripped_to_original = {col.strip(): col for col in df.columns}
-    if column_stripped not in stripped_to_original:
-        available = list(df.columns)
-        raise TransformationError(f"Column '{column}' not found. Available columns: {available}")
-    column = stripped_to_original[column_stripped]
+    column = _resolve_column(df, column)
 
     valid_methods = {"one_hot", "label", "frequency"}
     method_str = str(method).lower().strip()
@@ -491,14 +520,16 @@ def encode_categorical(
             raise TransformationError(f"Cannot use drop_first=True on column '{column}' with only 1 unique category.")
 
         prefix_str = prefix.strip() if prefix and prefix.strip() else column
-        str_distinct = [str(cat) for cat in distinct_categories]
-        categories_to_encode = str_distinct[1:] if drop_first else str_distinct
+        raw_categories = distinct_categories[1:] if drop_first else distinct_categories
+        categories_to_encode = [str(cat) for cat in raw_categories]
 
         dummy_col_names = [f"{prefix_str}_{cat}" for cat in categories_to_encode]
+        if len(dummy_col_names) != len(set(dummy_col_names)):
+            raise TransformationError(f"One-hot encoding column '{column}' produces duplicate dummy column names.")
         collisions = [
             col
             for col in dummy_col_names
-            if col.strip() in stripped_to_original and stripped_to_original[col.strip()] != column
+            if any(existing != column and existing.strip() == col.strip() for existing in df.columns)
         ]
         if collisions:
             raise TransformationError(
@@ -510,24 +541,15 @@ def encode_categorical(
         left = df.iloc[:, :col_pos]
         right = df.iloc[:, col_pos + 1 :]
         dummy_dict = {
-            f"{prefix_str}_{cat}": (
-                ((series.astype(str) == str(cat)) if use_string_keys else (series == cat)) & series.notna()
+            f"{prefix_str}_{str_cat}": (
+                ((series.astype(str) == str_cat) if use_string_keys else (series == raw_cat)) & series.notna()
             ).astype(int)
-            for cat in categories_to_encode
+            for raw_cat, str_cat in zip(raw_categories, categories_to_encode, strict=True)
         }
         dummy_df = pd.DataFrame(dummy_dict, index=df.index)
         return pd.concat([left, dummy_df, right], axis=1)
 
-    target_col = column
-    if output_column is not None:
-        out_col_clean = output_column.strip()
-        if not out_col_clean:
-            raise TransformationError("output_column must not be empty or whitespace only.")
-        if out_col_clean in stripped_to_original and out_col_clean != column_stripped:
-            raise TransformationError(
-                f"Output column '{out_col_clean}' already exists in DataFrame. Please specify a distinct output_column."
-            )
-        target_col = column if out_col_clean == column_stripped else out_col_clean
+    target_col = _resolve_output_column(df, column, output_column)
 
     if non_null.empty:
         if target_col != column:
@@ -578,12 +600,7 @@ def math_transform(
         TransformationError: If the column does not exist, is not numeric, values violate
             domain constraints (e.g. non-positive values for log), or output column collides.
     """
-    column_stripped = column.strip()
-    stripped_to_original = {col.strip(): col for col in df.columns}
-    if column_stripped not in stripped_to_original:
-        available = list(df.columns)
-        raise TransformationError(f"Column '{column}' not found. Available columns: {available}")
-    column = stripped_to_original[column_stripped]
+    column = _resolve_column(df, column)
 
     valid_funcs = {"log", "log10", "log1p", "exp", "sqrt", "abs"}
     func_str = str(func).lower().strip()
@@ -611,16 +628,7 @@ def math_transform(
     else:
         series_numeric = series
 
-    target_col = column
-    if output_column is not None:
-        out_col_clean = output_column.strip()
-        if not out_col_clean:
-            raise TransformationError("output_column must not be empty or whitespace only.")
-        if out_col_clean in stripped_to_original and out_col_clean != column_stripped:
-            raise TransformationError(
-                f"Output column '{out_col_clean}' already exists in DataFrame. Please specify a distinct output_column."
-            )
-        target_col = column if out_col_clean == column_stripped else out_col_clean
+    target_col = _resolve_output_column(df, column, output_column)
 
     non_null = series_numeric.dropna()
     if not non_null.empty:
@@ -676,6 +684,8 @@ def bin_numeric(
     include_lowest: bool = True,
     right: bool = True,
     output_column: str | None = None,
+    *,
+    validate_new_input: bool = True,
 ) -> pd.DataFrame:
     """Discretize and bin numeric column values into intervals or categorical labels.
 
@@ -694,6 +704,9 @@ def bin_numeric(
         include_lowest: Whether first interval includes left edge.
         right: Whether intervals include right boundary.
         output_column: Destination column name. If omitted, transforms in-place.
+        validate_new_input: Reject duplicate labels. Replay of an
+            already-recorded step passes ``False`` so a history saved before
+            the check existed still restores as recorded.
 
     Returns:
         Transformed DataFrame.
@@ -702,12 +715,7 @@ def bin_numeric(
         TransformationError: If the column is missing, non-numeric, parameters are invalid,
             or output column collides with an existing column.
     """
-    column_stripped = column.strip()
-    stripped_to_original = {col.strip(): col for col in df.columns}
-    if column_stripped not in stripped_to_original:
-        available = list(df.columns)
-        raise TransformationError(f"Column '{column}' not found. Available columns: {available}")
-    column = stripped_to_original[column_stripped]
+    column = _resolve_column(df, column)
 
     valid_methods = {"equal_width", "equal_frequency", "custom"}
     method_str = str(method).lower().strip()
@@ -734,16 +742,17 @@ def bin_numeric(
         if labels is not None and len(labels) != bins:
             raise TransformationError(f"Number of labels ({len(labels)}) must equal bins ({bins})")
 
-    target_col = column
-    if output_column is not None:
-        out_col_clean = output_column.strip()
-        if not out_col_clean:
-            raise TransformationError("output_column must not be empty or whitespace only.")
-        if out_col_clean in stripped_to_original and out_col_clean != column_stripped:
-            raise TransformationError(
-                f"Output column '{out_col_clean}' already exists in DataFrame. Please specify a distinct output_column."
-            )
-        target_col = column if out_col_clean == column_stripped else out_col_clean
+    if validate_new_input and labels is not None and len(set(labels)) != len(labels):
+        # pandas requires unique labels for ordered bins: equal_width let the
+        # raw ValueError escape (HTTP 500), while equal_frequency blamed
+        # duplicate quantile boundaries. Reject up front with a clear error
+        # for every method. Recorded steps replay without the check: a
+        # constant or all-null column never reaches pandas' uniqueness
+        # check, so such a step could be saved before this guard existed.
+        duplicates = sorted({label for label in labels if labels.count(label) > 1})
+        raise TransformationError(f"labels must be unique, got duplicates: {duplicates}")
+
+    target_col = _resolve_output_column(df, column, output_column)
 
     series = df[column]
     if pd.api.types.is_bool_dtype(series):
@@ -839,4 +848,267 @@ def bin_numeric(
 
     result_df = df.copy()
     result_df[target_col] = binned
+    return result_df
+
+
+_ROLLING_FUNCS = {
+    "mean": lambda r: r.mean(),
+    "sum": lambda r: r.sum(),
+    "min": lambda r: r.min(),
+    "max": lambda r: r.max(),
+    "std": lambda r: r.std(),
+    "median": lambda r: r.median(),
+}
+
+_CUMULATIVE_FUNCS = {
+    "cumsum": lambda s: s.cumsum(),
+    "cummax": lambda s: s.cummax(),
+    "cummin": lambda s: s.cummin(),
+}
+
+
+def rolling_window(
+    df: pd.DataFrame,
+    column: str,
+    func: str = "mean",
+    window_size: int = 3,
+    min_periods: int | None = None,
+    center: bool = False,
+    output_column: str | None = None,
+) -> pd.DataFrame:
+    """Compute a rolling or cumulative window aggregation over a numeric column.
+
+    Supports rolling ``mean``, ``sum``, ``min``, ``max``, ``std``, ``median``
+    as well as cumulative ``cumsum``, ``cummax``, ``cummin``.
+
+    Args:
+        df: Source DataFrame.
+        column: Numeric column name to aggregate.
+        func: Aggregation function name.
+        window_size: Rolling window size (must be >= 1 and <= 1000). Ignored for cumulative functions.
+        min_periods: Minimum observations in window required to have a value. Defaults to ``window_size``.
+        center: Whether to set the window labels at the center of the window.
+        output_column: Destination column name. Defaults to ``{column}_{func}``.
+            Pass the column name itself to overwrite in-place.
+
+    Returns:
+        Transformed DataFrame.
+
+    Raises:
+        TransformationError: If column is missing/non-numeric, parameters are invalid,
+            or output_column collides with an existing column.
+    """
+    column = _resolve_column(df, column)
+    func_str = str(func).lower().strip()
+    if func_str not in _ROLLING_FUNCS and func_str not in _CUMULATIVE_FUNCS:
+        supported = sorted({*_ROLLING_FUNCS, *_CUMULATIVE_FUNCS})
+        raise TransformationError(f"Unknown rolling function: '{func}'. Supported: {supported}")
+
+    if window_size < 1 or window_size > 1000:
+        raise TransformationError("window_size must be between 1 and 1000.")
+    if min_periods is not None:
+        if min_periods < 1:
+            raise TransformationError("min_periods must be at least 1.")
+        if func_str in _ROLLING_FUNCS and min_periods > window_size:
+            raise TransformationError(f"min_periods ({min_periods}) cannot exceed window_size ({window_size}).")
+
+    destination = output_column if output_column is not None else f"{column}_{func_str}"
+    target_col = _resolve_output_column(df, column, destination)
+
+    series = df[column]
+    if (
+        pd.api.types.is_bool_dtype(series)
+        or pd.api.types.is_datetime64_any_dtype(series)
+        or pd.api.types.is_timedelta64_dtype(series)
+    ):
+        raise TransformationError(f"Column '{column}' is not a numeric column. Rolling window requires numeric data.")
+
+    if pd.api.types.is_numeric_dtype(series):
+        # Cumulative extrema select existing values. Casting int64 to float can change them.
+        numeric_series = series if func_str in {"cummin", "cummax"} else series.astype(float)
+    else:
+        non_null = series.dropna()
+        numeric_series = pd.to_numeric(series, errors="coerce")
+        if not non_null.empty and numeric_series.loc[non_null.index].isna().any():
+            raise TransformationError(
+                f"Column '{column}' contains non-numeric values. Rolling window requires numeric data."
+            )
+
+    if func_str in _CUMULATIVE_FUNCS:
+        computed = _CUMULATIVE_FUNCS[func_str](numeric_series)
+    else:
+        roller = numeric_series.rolling(window=window_size, min_periods=min_periods, center=center)
+        computed = _ROLLING_FUNCS[func_str](roller)
+
+    result_df = df.copy()
+    result_df[target_col] = computed
+    return result_df
+
+
+_VALID_RANK_METHODS = {"average", "min", "max", "first", "dense"}
+_VALID_RANK_NA_OPTIONS = {"keep", "top", "bottom"}
+
+
+def rank_numeric(
+    df: pd.DataFrame,
+    column: str,
+    method: str = "average",
+    ascending: bool = True,
+    pct: bool = False,
+    na_option: str = "keep",
+    output_column: str | None = None,
+) -> pd.DataFrame:
+    """Compute numerical ranks or percentile ranks for a numeric column.
+
+    Supports tie-breaking via ``average``, ``min``, ``max``, ``first``, and ``dense``,
+    optional ascending/descending order, percentile scaling (``pct=True``), and
+    missing-value placement (``keep``, ``top``, ``bottom``).
+
+    Args:
+        df: Source DataFrame.
+        column: Numeric column name to rank.
+        method: Tie-breaking method: 'average', 'min', 'max', 'first', or 'dense'.
+        ascending: Whether to rank in ascending order.
+        pct: If True, compute percentile ranks in (0, 1].
+        na_option: How to handle NaN values: 'keep', 'top', or 'bottom'.
+        output_column: Destination column name. Defaults to ``{column}_pct_rank``
+            when ``pct=True`` or ``{column}_rank`` otherwise. Pass the column name
+            itself to overwrite in-place.
+
+    Returns:
+        Transformed DataFrame.
+
+    Raises:
+        TransformationError: If column is missing/non-numeric, parameters are invalid,
+            or output_column collides with an existing column.
+    """
+    column = _resolve_column(df, column)
+    method_str = str(method).lower().strip()
+    if method_str not in _VALID_RANK_METHODS:
+        raise TransformationError(f"Unknown rank method: '{method}'. Supported: {sorted(_VALID_RANK_METHODS)}")
+
+    na_str = str(na_option).lower().strip()
+    if na_str not in _VALID_RANK_NA_OPTIONS:
+        raise TransformationError(f"Unknown na_option: '{na_option}'. Supported: {sorted(_VALID_RANK_NA_OPTIONS)}")
+
+    suffix = "pct_rank" if pct else "rank"
+    destination = output_column if output_column is not None else f"{column}_{suffix}"
+    target_col = _resolve_output_column(df, column, destination)
+
+    series = df[column]
+    if (
+        pd.api.types.is_bool_dtype(series)
+        or pd.api.types.is_datetime64_any_dtype(series)
+        or pd.api.types.is_timedelta64_dtype(series)
+    ):
+        raise TransformationError(f"Column '{column}' is not a numeric column. Ranking requires numeric data.")
+
+    if pd.api.types.is_numeric_dtype(series):
+        numeric_series = series
+    else:
+        non_null = series.dropna()
+        numeric_series = pd.to_numeric(series, errors="coerce")
+        if not non_null.empty and numeric_series.loc[non_null.index].isna().any():
+            raise TransformationError(f"Column '{column}' contains non-numeric values. Ranking requires numeric data.")
+
+    ranked = numeric_series.rank(method=method_str, ascending=ascending, pct=pct, na_option=na_str)
+    if not pct and method_str in {"min", "max", "first", "dense"}:
+        ranked = ranked.astype("Int64")
+
+    result_df = df.copy()
+    result_df[target_col] = ranked
+    return result_df
+
+
+def round_numeric(
+    df: pd.DataFrame,
+    column: str,
+    mode: str = "round",
+    decimals: int = 0,
+    output_column: str | None = None,
+) -> pd.DataFrame:
+    """Round, floor, ceil, or truncate numeric column values to a target decimal precision.
+
+    Args:
+        df: Source DataFrame.
+        column: Numeric column name to transform.
+        mode: Rounding mode: 'round', 'floor', 'ceil', or 'trunc'.
+        decimals: Number of decimal places (-6 to 12). Defaults to 0.
+        output_column: Destination column name. If omitted, transforms in-place.
+
+    Returns:
+        Transformed DataFrame.
+
+    Raises:
+        TransformationError: If column is missing, non-numeric, contains inf/-inf,
+            mode/decimals are invalid, or output_column collides.
+    """
+    column = _resolve_column(df, column)
+
+    valid_modes = {"round", "floor", "ceil", "trunc"}
+    mode_str = str(mode).lower().strip()
+    if mode_str not in valid_modes:
+        raise TransformationError(f"Unknown rounding mode: '{mode}'. Supported modes: {sorted(valid_modes)}")
+
+    if isinstance(decimals, bool) or not isinstance(decimals, int) or decimals < -6 or decimals > 12:
+        raise TransformationError(f"decimals must be an integer between -6 and 12, got: {decimals}")
+
+    series = df[column]
+    if pd.api.types.is_bool_dtype(series):
+        raise TransformationError(f"Column '{column}' is boolean. Rounding requires a numeric column.")
+    if pd.api.types.is_datetime64_any_dtype(series.dtype) or pd.api.types.is_timedelta64_dtype(series.dtype):
+        raise TransformationError(f"Column '{column}' is datetime or timedelta. Rounding requires a numeric column.")
+
+    if not pd.api.types.is_numeric_dtype(series):
+        non_null_raw = series.dropna()
+        if non_null_raw.empty and not series.empty:
+            raise TransformationError(f"Column '{column}' does not contain numeric data.")
+        try:
+            pd.to_numeric(non_null_raw, errors="raise")
+        except (ValueError, TypeError) as err:
+            raise TransformationError(
+                f"Column '{column}' is not numeric. Rounding requires an integer or float column."
+            ) from err
+        series_numeric = pd.to_numeric(series, errors="coerce")
+    else:
+        series_numeric = series
+
+    target_col = _resolve_output_column(df, column, output_column)
+
+    non_null = series_numeric.dropna()
+    if not non_null.empty and np.isinf(non_null.astype(float)).any():
+        raise TransformationError(f"Column '{column}' contains infinite values. Rounding requires finite numbers.")
+
+    is_int_input = pd.api.types.is_integer_dtype(series_numeric)
+    rounding_map = {"round": ROUND_HALF_EVEN, "floor": ROUND_FLOOR, "ceil": ROUND_CEILING, "trunc": ROUND_DOWN}
+    quantum = Decimal(f"1e{-decimals}")
+    rm = rounding_map[mode_str]
+    if is_int_input and decimals >= 0:
+        computed = series_numeric.copy()
+    elif is_int_input:
+        dtype = series_numeric.dtype
+        bounds = np.iinfo(getattr(dtype, "numpy_dtype", dtype))
+
+        def round_integer(value):
+            if pd.isna(value):
+                return pd.NA
+            rounded = int(Decimal(int(value)).quantize(quantum, rounding=rm))
+            if not bounds.min <= rounded <= bounds.max:
+                raise TransformationError(f"Rounded value is outside the range of {dtype}.")
+            return rounded
+
+        computed = pd.Series([round_integer(v) for v in series_numeric], index=series.index, dtype=dtype)
+    elif decimals == 0:
+        np_fn = {"round": np.rint, "floor": np.floor, "ceil": np.ceil, "trunc": np.trunc}[mode_str]
+        computed = np_fn(series_numeric.astype(float))
+    else:
+        # A finite float64 can have 309 integer digits, plus up to 12 decimal places.
+        with localcontext() as context:
+            context.prec = 309 + max(decimals, 0)
+            computed = series_numeric.astype(float).map(
+                lambda v: float(Decimal(str(v)).quantize(quantum, rounding=rm)) if pd.notna(v) else float("nan")
+            )
+
+    result_df = df.copy()
+    result_df[target_col] = computed
     return result_df

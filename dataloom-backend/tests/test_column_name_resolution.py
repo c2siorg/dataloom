@@ -14,9 +14,13 @@ from app.services.transformation_service import (
     TransformationError,
     apply_filter,
     apply_logged_transformation,
+    bin_numeric,
     clip_numeric,
+    encode_categorical,
     handle_outliers,
+    math_transform,
     scale_numeric,
+    text_transform,
 )
 from app.services.transformation_service.common import _resolve_column
 
@@ -100,8 +104,23 @@ class TestFilterOnWhitespaceCollidingNames:
         ),
         (scale_numeric, {}, {"Score ": pytest.approx([0.0, 1 / 99, 2 / 99, 1.0])}),
         (clip_numeric, {"lower": 15}, {"Score ": [15, 15, 15, 100]}),
+        (
+            encode_categorical,
+            {"method": "label"},
+            {"Score ": [0.0, 1.0, 2.0, 3.0]},
+        ),
+        (
+            math_transform,
+            {"func": "log10"},
+            {"Score ": pytest.approx([0.0, 0.30102999566, 0.47712125472, 2.0])},
+        ),
+        (
+            bin_numeric,
+            {"method": "equal_width", "bins": 2, "labels": ["low", "high"]},
+            {"Score ": ["low", "low", "low", "high"]},
+        ),
     ],
-    ids=["handle_outliers", "scale_numeric", "clip_numeric"],
+    ids=["handle_outliers", "scale_numeric", "clip_numeric", "encode_categorical", "math_transform", "bin_numeric"],
 )
 class TestNumericTransformsOnWhitespaceCollidingNames:
     """Test suite for the numeric transformations sharing the resolver."""
@@ -117,3 +136,45 @@ class TestNumericTransformsOnWhitespaceCollidingNames:
         """A name matching both columns after trimming is refused."""
         with pytest.raises(TransformationError, match="ambiguous"):
             func(colliding_df, "Score  ", **kwargs)
+
+
+class TestRemainingWhitespaceCollidingTransforms:
+    """Additional coverage for one_hot encoding, text_transform, and output_column collisions."""
+
+    def test_encode_categorical_one_hot_targets_exact_column(self):
+        """One-hot encoding 'Score ' expands 'Score ' and leaves 'Score' untouched."""
+        df = pd.DataFrame({"Score ": ["a", "b"], "Score": ["x", "y"]})
+        result = encode_categorical(df, "Score ", method="one_hot", prefix="enc")
+        assert "Score " not in result.columns
+        assert result["Score"].tolist() == ["x", "y"]
+        assert result["enc_a"].tolist() == [1, 0]
+        assert result["enc_b"].tolist() == [0, 1]
+
+    def test_encode_categorical_one_hot_refuses_ambiguous_name(self, colliding_df: pd.DataFrame):
+        """One-hot encoding refuses an ambiguous whitespace-trimmed name."""
+        with pytest.raises(TransformationError, match="ambiguous"):
+            encode_categorical(colliding_df, "Score  ", method="one_hot")
+
+    def test_encode_categorical_one_hot_detects_colliding_dummy_column(self):
+        """Dummy collision check detects a colliding whitespace column even when exact column is replaced."""
+        df = pd.DataFrame({"x_1 ": [9, 9], "x_1": ["1", "1"]})
+        with pytest.raises(TransformationError, match="already exist"):
+            encode_categorical(df, "x_1", method="one_hot", prefix="x")
+
+    def test_text_transform_targets_exact_column(self):
+        """Text transformation on 'Score ' modifies 'Score ' and leaves 'Score' untouched."""
+        df = pd.DataFrame({"Score ": ["hello!", "world?"], "Score": ["KEEP!", "THIS?"]})
+        result = text_transform(df, "Score ", mode="alphanumeric_only")
+        assert result["Score "].tolist() == ["hello", "world"]
+        assert result["Score"].tolist() == ["KEEP!", "THIS?"]
+
+    def test_text_transform_refuses_ambiguous_name(self):
+        """Text transformation refuses an ambiguous whitespace-trimmed name."""
+        df = pd.DataFrame({"Score ": ["hello!"], "Score": ["KEEP!"]})
+        with pytest.raises(TransformationError, match="ambiguous"):
+            text_transform(df, "Score  ", mode="alphanumeric_only")
+
+    def test_output_column_cannot_name_sibling_whitespace_column(self, colliding_df: pd.DataFrame):
+        """Writing 'Score ' into output_column='Score' is rejected when 'Score' exists."""
+        with pytest.raises(TransformationError, match="already exists"):
+            math_transform(colliding_df, "Score ", func="abs", output_column="Score")

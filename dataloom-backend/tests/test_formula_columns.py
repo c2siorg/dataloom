@@ -200,6 +200,30 @@ class TestAddFormulaColumn:
         with pytest.raises(TransformationError, match="overflows"):
             add_formula_column(df, "c", "a ** 1000")
 
+    def test_complex_result_rejected(self):
+        df = pd.DataFrame({"a": [1, 2, 3]})
+        with pytest.raises(TransformationError, match="complex"):
+            add_formula_column(df, "c", "(-1) ** 0.5")
+
+    def test_complex_result_replay_reproduces_recorded_step(self):
+        # A complex result could be saved (as its CSV string form) before
+        # the guard existed, so a recorded step must still replay; only
+        # fresh submissions are rejected.
+        df = pd.DataFrame({"a": [1, 2, 3]})
+        details = {"formula_col_params": {"column_name": "c", "expression": "(-1) ** 0.5"}}
+        replayed = apply_logged_transformation(df, "addFormulaCol", details, replay=True)
+        assert "c" in replayed.columns
+        assert replayed["c"].tolist() == pytest.approx([complex(0, 1)] * 3)
+
+        # Applying the same recorded step to new data keeps the guard on.
+        with pytest.raises(TransformationError, match="complex"):
+            apply_logged_transformation(df, "addFormulaCol", details)
+
+    def test_real_formula_still_allowed(self):
+        df = pd.DataFrame({"a": [1, 2, 3]})
+        result = add_formula_column(df, "c", "a ** 0.5")
+        assert result["c"].tolist() == [1.0, 2**0.5, 3**0.5]
+
     def test_multiplication_overflow_rejected(self):
         df = pd.DataFrame({"a": [1000000000, 2]})
         with pytest.raises(TransformationError, match="overflows"):
@@ -407,6 +431,14 @@ class TestFormulaColumnEndpoint:
         )
         assert response.status_code == 400
         assert "too large" in response.json()["detail"]
+
+    def test_complex_result_returns_400(self, client, project_id):
+        response = client.post(
+            f"/projects/{project_id}/transform?preview=true",
+            json=self._payload(name="c", expression="(-1) ** 0.5"),
+        )
+        assert response.status_code == 400
+        assert "complex" in response.json()["detail"]
 
     def test_unknown_column_returns_400(self, client, project_id):
         response = client.post(

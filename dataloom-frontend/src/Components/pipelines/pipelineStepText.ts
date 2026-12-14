@@ -35,6 +35,8 @@ const LABELS: Record<string, string> = {
   [OP.ADD_FORMULA_COLUMN]: "Formula column",
   [OP.STANDARDIZE_DATES]: "Standardize dates",
   [OP.STANDARDIZE_CASE]: "Standardize case",
+  [OP.SPLIT_COLUMN]: "Split column",
+  [OP.CONCAT_COLUMNS]: "Concatenate columns",
 };
 
 /** Friendly, title-cased name for an operation (falls back to the raw type). */
@@ -157,6 +159,21 @@ export function stepSummary(actionType: string, details: Details): string {
       const p = params(details);
       if (!p?.column) return "";
       return [str(p.column), str(p.method), str(p.action)].filter(Boolean).join(" · ");
+    }
+    case OP.SPLIT_COLUMN: {
+      const p = params(details);
+      if (!p?.column) return "";
+      const targets = Array.isArray(p.new_columns) ? p.new_columns.map(str).filter(Boolean) : [];
+      return targets.length > 0 ? `${str(p.column)} → ${targets.join(", ")}` : str(p.column);
+    }
+    case OP.CONCAT_COLUMNS: {
+      const p = params(details);
+      if (!p) return "";
+      const cols = Array.isArray(p.columns) ? p.columns.map(str).filter(Boolean) : [];
+      if (cols.length > 0 && p.new_column) {
+        return `${cols.join(" + ")} → ${str(p.new_column)}`;
+      }
+      return cols.length > 0 ? cols.join(" + ") : str(p.new_column);
     }
     default:
       return "";

@@ -67,3 +67,19 @@ export const MATH_TRANSFORM = "mathTransform";
 export const BIN_NUMERIC = "binNumeric";
 /** Text pattern cleaning and capitalization operations */
 export const TEXT_TRANSFORM = "textTransform";
+/** Split a text column on a literal delimiter into multiple columns */
+export const SPLIT_COLUMN = "splitCol";
+/** Concatenate two or more columns into a single column with a separator */
+export const CONCAT_COLUMNS = "concatCols";
+/** Extract a component (year, month, day, etc.) from a date column */
+export const EXTRACT_DATE_PART = "extractDatePart";
+/** Compute rolling or cumulative window aggregations */
+export const ROLLING_WINDOW = "rollingWindow";
+/** Compute numerical ranks or percentile ranks */
+export const RANK_NUMERIC = "rankNumeric";
+/** Coalesce multiple columns into the first non-null value */
+export const COALESCE_COLS = "coalesceCols";
+/** Round, floor, ceil, or truncate numeric column values */
+export const ROUND_NUMERIC = "roundNumeric";
+/** Map discrete column values using a lookup dictionary */
+export const MAP_VALUES = "mapValues";

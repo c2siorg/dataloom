@@ -54,6 +54,14 @@ class OperationType(StrEnum):
     mathTransform = "mathTransform"
     binNumeric = "binNumeric"
     textTransform = "textTransform"
+    splitCol = "splitCol"
+    concatCols = "concatCols"
+    extractDatePart = "extractDatePart"
+    rollingWindow = "rollingWindow"
+    rankNumeric = "rankNumeric"
+    coalesceCols = "coalesceCols"
+    roundNumeric = "roundNumeric"
+    mapValues = "mapValues"
 
 
 class DropDup(StrEnum):

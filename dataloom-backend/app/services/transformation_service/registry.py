@@ -37,6 +37,11 @@ class TransformationSpec:
         reusable: When ``False``, the operation is bound to the project it was
             logged against and may not be replayed on another one — so it cannot
             belong to a saved pipeline.
+        new_input_guard: When ``True``, ``func`` accepts a
+            ``validate_new_input`` keyword guarding input that was accepted
+            before the guard existed. Fresh dispatch keeps the default
+            (guard on); replaying a recorded step passes ``False`` so saved
+            histories restore exactly as recorded.
     """
 
     func: str
@@ -46,6 +51,7 @@ class TransformationSpec:
     build_args: Callable[[dict], tuple]
     replay_tolerant: bool = False
     reusable: bool = True
+    new_input_guard: bool = False
 
 
 def _col_params(details: dict, field: str) -> dict:
@@ -61,6 +67,19 @@ def resolve_transformation(name: str) -> Callable[..., pd.DataFrame]:
     execution and replay paths honor it.
     """
     return getattr(sys.modules[__package__], name)
+
+
+def _merge_build_args(details: dict) -> tuple:
+    """Resolve mergeDataset replay args across flat legacy logs and ``merge_params`` logs."""
+    merged = {**details, **(details.get("merge_params") or {})}
+    return (
+        merged.get("file_path"),
+        merged.get("left_on"),
+        merged.get("right_on"),
+        merged.get("how", "inner"),
+        merged.get("suffixes", ("_left", "_right")),
+        merged.get("max_rows_limit"),
+    )
 
 
 TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
@@ -217,6 +236,7 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
         label="Melt",
         params_field="melt_params",
         missing_error="Melt parameters required",
+        new_input_guard=True,
         build_args=lambda d: (d["melt_params"],),
     ),
     OperationType.groupby: TransformationSpec(
@@ -251,6 +271,7 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
         params_field="formula_col_params",
         missing_error="Formula column parameters required",
         build_args=lambda d: (d["formula_col_params"]["column_name"], d["formula_col_params"]["expression"]),
+        new_input_guard=True,
     ),
     OperationType.standardizeDates: TransformationSpec(
         func="standardize_dates",
@@ -277,14 +298,7 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
         label="Merge dataset",
         params_field="merge_params",
         missing_error="Merge dataset operations must use the /merge endpoint",
-        build_args=lambda d: (
-            (d.get("merge_params") or d).get("file_path"),
-            (d.get("merge_params") or d).get("left_on"),
-            (d.get("merge_params") or d).get("right_on"),
-            (d.get("merge_params") or d).get("how", "inner"),
-            (d.get("merge_params") or d).get("suffixes", ("_left", "_right")),
-            (d.get("merge_params") or d).get("max_rows_limit"),
-        ),
+        build_args=_merge_build_args,
         reusable=False,
     ),
     OperationType.handleOutliers: TransformationSpec(
@@ -302,6 +316,7 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
             d["outlier_params"].get("flag_column"),
         ),
         reusable=True,
+        new_input_guard=True,
     ),
     OperationType.scaleNumeric: TransformationSpec(
         func="scale_numeric",
@@ -316,6 +331,7 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
             d["scale_numeric_params"].get("output_column"),
         ),
         reusable=True,
+        new_input_guard=True,
     ),
     OperationType.clipNumeric: TransformationSpec(
         func="clip_numeric",
@@ -373,6 +389,7 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
             d["bin_numeric_params"].get("output_column"),
         ),
         reusable=True,
+        new_input_guard=True,
     ),
     OperationType.textTransform: TransformationSpec(
         func="text_transform",
@@ -383,6 +400,114 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
             d["text_transform_params"]["column"],
             d["text_transform_params"].get("mode", "alphanumeric_only"),
             d["text_transform_params"].get("output_column"),
+        ),
+        reusable=True,
+    ),
+    OperationType.splitCol: TransformationSpec(
+        func="split_column",
+        label="Split column",
+        params_field="split_col_params",
+        missing_error="Split column parameters required",
+        build_args=lambda d: (
+            d["split_col_params"]["column"],
+            d["split_col_params"]["delimiter"],
+            d["split_col_params"]["new_columns"],
+            d["split_col_params"].get("drop_source", False),
+        ),
+        reusable=True,
+    ),
+    OperationType.concatCols: TransformationSpec(
+        func="concat_columns",
+        label="Concatenate columns",
+        params_field="concat_cols_params",
+        missing_error="Concatenate columns parameters required",
+        build_args=lambda d: (
+            d["concat_cols_params"]["columns"],
+            d["concat_cols_params"].get("separator", ""),
+            d["concat_cols_params"]["new_column"],
+            d["concat_cols_params"].get("skip_nulls", True),
+            d["concat_cols_params"].get("drop_sources", False),
+        ),
+        reusable=True,
+    ),
+    OperationType.extractDatePart: TransformationSpec(
+        func="extract_date_part",
+        label="Extract datetime component",
+        params_field="extract_date_part_params",
+        missing_error="Extract date part parameters required",
+        build_args=lambda d: (
+            d["extract_date_part_params"]["column"],
+            d["extract_date_part_params"].get("component", "year"),
+            d["extract_date_part_params"].get("output_column"),
+        ),
+        reusable=True,
+    ),
+    OperationType.rollingWindow: TransformationSpec(
+        func="rolling_window",
+        label="Compute rolling window aggregation",
+        params_field="rolling_window_params",
+        missing_error="Rolling window parameters required",
+        build_args=lambda d: (
+            d["rolling_window_params"]["column"],
+            d["rolling_window_params"].get("func", "mean"),
+            d["rolling_window_params"].get("window_size", 3),
+            d["rolling_window_params"].get("min_periods"),
+            d["rolling_window_params"].get("center", False),
+            d["rolling_window_params"].get("output_column"),
+        ),
+        reusable=True,
+    ),
+    OperationType.rankNumeric: TransformationSpec(
+        func="rank_numeric",
+        label="Rank numeric values",
+        params_field="rank_numeric_params",
+        missing_error="Rank numeric parameters required",
+        build_args=lambda d: (
+            d["rank_numeric_params"]["column"],
+            d["rank_numeric_params"].get("method", "average"),
+            d["rank_numeric_params"].get("ascending", True),
+            d["rank_numeric_params"].get("pct", False),
+            d["rank_numeric_params"].get("na_option", "keep"),
+            d["rank_numeric_params"].get("output_column"),
+        ),
+        reusable=True,
+    ),
+    OperationType.coalesceCols: TransformationSpec(
+        func="coalesce_cols",
+        label="Coalesce columns",
+        params_field="coalesce_cols_params",
+        missing_error="Coalesce columns parameters required",
+        build_args=lambda d: (
+            d["coalesce_cols_params"]["columns"],
+            d["coalesce_cols_params"]["output_column"],
+            d["coalesce_cols_params"].get("drop_source_columns", False),
+        ),
+        reusable=True,
+    ),
+    OperationType.roundNumeric: TransformationSpec(
+        func="round_numeric",
+        label="Round numeric values",
+        params_field="round_numeric_params",
+        missing_error="Round numeric parameters required",
+        build_args=lambda d: (
+            d["round_numeric_params"]["column"],
+            d["round_numeric_params"].get("mode", "round"),
+            d["round_numeric_params"].get("decimals", 0),
+            d["round_numeric_params"].get("output_column"),
+        ),
+        reusable=True,
+    ),
+    OperationType.mapValues: TransformationSpec(
+        func="map_values",
+        label="Map column values",
+        params_field="map_values_params",
+        missing_error="Map values parameters required",
+        build_args=lambda d: (
+            d["map_values_params"]["column"],
+            d["map_values_params"]["mapping"],
+            d["map_values_params"].get("default_value"),
+            d["map_values_params"].get("preserve_unmapped", True),
+            d["map_values_params"].get("output_column"),
         ),
         reusable=True,
     ),
@@ -436,18 +561,24 @@ def operation_summary(action_type: str, action_details: dict, max_length: int = 
     return summary if len(summary) <= max_length else summary[: max_length - 1] + "…"
 
 
-def apply_logged_transformation(df: pd.DataFrame, action_type: str, action_details: dict) -> pd.DataFrame:
-    """Replay a logged transformation from its serialized form.
+def apply_logged_transformation(
+    df: pd.DataFrame, action_type: str, action_details: dict, *, replay: bool = False
+) -> pd.DataFrame:
+    """Apply a logged transformation from its serialized form.
 
-    Used by the save endpoint to apply pending transformations to the original
-    dataset file. Each action_details dict contains the serialized parameters
-    from the original TransformationInput, so dispatch resolves through the same
+    Each action_details dict contains the serialized parameters from the
+    original TransformationInput, so dispatch resolves through the same
     TRANSFORMATION_REGISTRY the execution path uses.
 
     Args:
         df: Source DataFrame.
         action_type: The operation type string.
         action_details: Dict of the full transformation parameters.
+        replay: ``True`` when rebuilding a project's own recorded history
+            (checkpoint restore, revert): steps recorded before a
+            ``new_input_guard`` existed must reproduce their saved result, so
+            the guard is switched off. Applying recorded steps to new data
+            (a pipeline run) leaves it ``False`` and the guard applies.
 
     Returns:
         Transformed DataFrame.
@@ -468,4 +599,5 @@ def apply_logged_transformation(df: pd.DataFrame, action_type: str, action_detai
             return df
         raise
 
-    return resolve_transformation(spec.func)(df, *args)
+    kwargs = {"validate_new_input": False} if replay and spec.new_input_guard else {}
+    return resolve_transformation(spec.func)(df, *args, **kwargs)

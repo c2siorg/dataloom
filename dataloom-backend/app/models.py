@@ -74,7 +74,10 @@ class Project(SQLModel, table=True):
     owner_id: uuid_mod.UUID = Field(
         sa_column=Column(sa.Uuid, sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True),
     )
+    # The original upload is still derived from file_path. Older projects
+    # also use it for their working copy until the first versioned write.
     file_path: str
+    working_copy_path: str | None = None
 
     owner: User = Relationship(back_populates="projects")
     logs: list["ProjectChangeLog"] = Relationship(

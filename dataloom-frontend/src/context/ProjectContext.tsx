@@ -264,6 +264,16 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       selectedProjectIdRef.current = id;
       refreshSequenceRef.current += 1;
       setLoading(false);
+      setColumns([]);
+      setRows([]);
+      setDtypes({});
+      setTotalRows(0);
+      setTotalPages(0);
+      setPage(1);
+      setError(null);
+      setIsPreviewMode(false);
+      setPreviewSnapshot(null);
+      setPendingTransform(null);
     }
     setProjectId(id);
     setProjectName(name || "");
@@ -299,6 +309,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       transformInfo: PendingTransform | null = null,
       paginationInfo: PaginationInfo = {},
     ) => {
+      if (transformInfo && transformInfo.projectId !== selectedProjectIdRef.current) return;
       // Save the current table state into the snapshot (only on first entry;
       // a second Apply click while already in preview mode refreshes the
       // preview data but keeps the original snapshot intact).
@@ -339,6 +350,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       previewDtypes?: Record<string, string>,
       paginationInfo: PaginationInfo = {},
     ) => {
+      if (projectId !== selectedProjectIdRef.current) return;
       setColumns(previewColumns);
       setRows(previewRows);
 
@@ -351,7 +363,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       setPage(paginationInfo.page ?? 1);
       setPageSize(paginationInfo.page_size ?? pageSize);
     },
-    [pageSize],
+    [pageSize, projectId],
   );
 
   const cancelPreview = useCallback(() => {

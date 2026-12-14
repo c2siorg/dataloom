@@ -4,7 +4,9 @@ import numpy as np
 import pandas as pd
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 
+from app.schemas import FilterCondition, FilterParameters
 from app.services.transformation_service import (
     TransformationError,
     add_column,
@@ -15,6 +17,7 @@ from app.services.transformation_service import (
     apply_sort,
     cast_data_type,
     change_cell_value,
+    concat_columns,
     delete_column,
     delete_row,
     drop_duplicates,
@@ -23,6 +26,7 @@ from app.services.transformation_service import (
     get_column_type,
     pivot_table,
     rename_column,
+    split_column,
     standardize_case,
     standardize_dates,
     string_replace,
@@ -199,87 +203,119 @@ class TestFilter:
             apply_filter(df, "a", ">", "2")
 
     def test_filter_not_contains_case_insensitive_and_keeps_nan(self):
-        df = pd.DataFrame({"email": ["a@test.com", "B@TEST.COM", "c@prod.com", None]})
-        result = apply_filter(df, "email", "not_contains", "@test")
-        assert result["email"].iloc[0] == "c@prod.com"
-        assert len(result) == 2
-        assert pd.isna(result["email"].iloc[1])
+        df = pd.DataFrame(
+            {
+                "id": [1, 2, 3, 4],
+                "email": ["alice@example.com", "BOB@TEST.ORG", None, "carol@test.io"],
+            }
+        )
+        result = apply_filter(df, "email", "not_contains", "@test.")
+        assert result["id"].tolist() == [1, 3]
 
-    def test_filter_not_contains_nan_string_keeps_missing_rows(self):
-        df = pd.DataFrame({"word": ["banana", "apple", None]})
-        result = apply_filter(df, "word", "not_contains", "nan")
-        assert len(result) == 2
-        assert result["word"].iloc[0] == "apple"
-        assert pd.isna(result["word"].iloc[1])
+    def test_filter_not_contains_keeps_nan_even_when_searching_nan_text(self):
+        df = pd.DataFrame({"id": [1, 2, 3], "note": ["nanobot", np.nan, "plain"]})
+        result = apply_filter(df, "note", "not_contains", "nan")
+        assert result["id"].tolist() == [2, 3]
 
     def test_filter_not_contains_literal_metacharacters(self):
         df = pd.DataFrame({"c": ["a.b", "axb", "price (USD)"]})
         assert apply_filter(df, "c", "not_contains", "a.b")["c"].tolist() == ["axb", "price (USD)"]
         assert apply_filter(df, "c", "not_contains", "(")["c"].tolist() == ["a.b", "axb"]
 
-    def test_filter_starts_with_case_insensitive_excludes_nan(self):
-        df = pd.DataFrame({"sku": ["INV-001", "inv-002", "ORD-003", "nan-test", None]})
-        result = apply_filter(df, "sku", "starts_with", "inv-")
+    def test_filter_not_contains_numeric_and_empty_result(self):
+        df = pd.DataFrame({"code": [1234, 1299]})
+        assert apply_filter(df, "code", "not_contains", "99")["code"].tolist() == [1234]
+        empty = apply_filter(df, "code", "not_contains", "12")
+        assert empty.empty
+        assert list(empty.columns) == ["code"]
+
+    def test_filter_starts_with_case_insensitive_and_excludes_nan(self):
+        df = pd.DataFrame({"sku": ["INV-001", "inv-002", "ORD-003", None, np.nan]})
+        result = apply_filter(df, "sku", "starts_with", "INV-")
         assert result["sku"].tolist() == ["INV-001", "inv-002"]
-        # Missing values must not match "nan"
-        assert apply_filter(df, "sku", "starts_with", "nan")["sku"].tolist() == ["nan-test"]
+        # NaN must never match as the literal string "nan"
+        assert apply_filter(df, "sku", "starts_with", "n").empty
 
-    def test_filter_starts_with_numeric_and_metacharacters(self):
-        df = pd.DataFrame({"num": [1234, 5678, 1299]})
-        assert apply_filter(df, "num", "starts_with", "12")["num"].tolist() == [1234, 1299]
-        meta_df = pd.DataFrame({"c": ["a.b.c", "axb.c", "(test)"]})
-        assert apply_filter(meta_df, "c", "starts_with", "a.b")["c"].tolist() == ["a.b.c"]
-        assert apply_filter(meta_df, "c", "starts_with", "(")["c"].tolist() == ["(test)"]
+    def test_filter_starts_with_numeric_column(self):
+        df = pd.DataFrame({"code": [1234, 5678, 1299]})
+        result = apply_filter(df, "code", "starts_with", "12")
+        assert result["code"].tolist() == [1234, 1299]
 
-    def test_filter_ends_with_case_insensitive_excludes_nan(self):
-        df = pd.DataFrame({"file": ["report.PDF", "notes.pdf", "image.png", "banana", None]})
+    def test_filter_starts_with_literal_metacharacters_and_empty_result(self):
+        df = pd.DataFrame({"c": ["a.b_file", "axb_file", "(draft) doc"]})
+        assert apply_filter(df, "c", "starts_with", "a.b")["c"].tolist() == ["a.b_file"]
+        assert apply_filter(df, "c", "starts_with", "(")["c"].tolist() == ["(draft) doc"]
+        empty = apply_filter(df, "c", "starts_with", "zzz")
+        assert empty.empty
+        assert list(empty.columns) == ["c"]
+
+    def test_filter_ends_with_case_insensitive_and_excludes_nan(self):
+        df = pd.DataFrame({"file": ["report.pdf", "INVOICE.PDF", "notes.txt", None, np.nan]})
         result = apply_filter(df, "file", "ends_with", ".pdf")
-        assert result["file"].tolist() == ["report.PDF", "notes.pdf"]
-        assert apply_filter(df, "file", "ends_with", "nan")["file"].tolist() == []
+        assert result["file"].tolist() == ["report.pdf", "INVOICE.PDF"]
+        # NaN must never match as the literal string "nan"
+        assert apply_filter(df, "file", "ends_with", "n").empty
 
-    def test_filter_ends_with_numeric_and_metacharacters(self):
-        df = pd.DataFrame({"num": [1234, 5634, 1299]})
-        assert apply_filter(df, "num", "ends_with", "34")["num"].tolist() == [1234, 5634]
-        meta_df = pd.DataFrame({"c": ["x.a.b", "x.axb", "test("]})
-        assert apply_filter(meta_df, "c", "ends_with", "a.b")["c"].tolist() == ["x.a.b"]
-        assert apply_filter(meta_df, "c", "ends_with", "(")["c"].tolist() == ["test("]
+    def test_filter_ends_with_numeric_and_literal_metacharacters(self):
+        num_df = pd.DataFrame({"code": [1234, 5634, 5678]})
+        assert apply_filter(num_df, "code", "ends_with", "34")["code"].tolist() == [1234, 5634]
+
+        meta_df = pd.DataFrame({"c": ["ver_a.b", "ver_axb", "price (USD", "plain"]})
+        assert apply_filter(meta_df, "c", "ends_with", "a.b")["c"].tolist() == ["ver_a.b"]
+        assert apply_filter(meta_df, "c", "ends_with", "(").empty
+        assert apply_filter(meta_df, "c", "ends_with", "(usd")["c"].tolist() == ["price (USD"]
 
     def test_filter_is_empty_and_is_not_empty(self):
-        df = pd.DataFrame({"city": ["Paris", None, "Rome", float("nan")]})
-        empty_res = apply_filter(df, "city", "is_empty", "")
-        assert len(empty_res) == 2
-        assert empty_res["city"].isna().all()
+        df = pd.DataFrame(
+            {
+                "id": [1, 2, 3, 4],
+                "city": ["Paris", None, "Rome", np.nan],
+                "amount": [10.0, np.nan, 30.0, 40.0],
+            }
+        )
+        assert apply_filter(df, "city", "is_empty")["id"].tolist() == [2, 4]
+        assert apply_filter(df, "city", "is_not_empty")["id"].tolist() == [1, 3]
+        assert apply_filter(df, "amount", "is_empty", "")["id"].tolist() == [2]
+        assert apply_filter(df, "amount", "is_not_empty", "")["id"].tolist() == [1, 3, 4]
 
-        non_empty_res = apply_filter(df, "city", "is_not_empty")
-        assert non_empty_res["city"].tolist() == ["Paris", "Rome"]
+        # Empty result when no missing values exist (or when all values are missing)
+        no_empty = apply_filter(df, "id", "is_empty")
+        assert no_empty.empty
+        assert list(no_empty.columns) == ["id", "city", "amount"]
 
-    def test_filter_new_operators_empty_result_returns_empty_frame(self):
-        df = pd.DataFrame({"city": ["Paris", "Rome"]})
-        for cond, val in (
-            ("not_contains", "r"),
-            ("starts_with", "Lon"),
-            ("ends_with", "xyz"),
-            ("is_empty", ""),
-        ):
-            res = apply_filter(df, "city", cond, val)
-            assert res.empty
-            assert list(res.columns) == ["city"]
+        all_missing = pd.DataFrame({"x": [None, np.nan]})
+        none_filled = apply_filter(all_missing, "x", "is_not_empty")
+        assert none_filled.empty
+        assert list(none_filled.columns) == ["x"]
 
-        all_nan = pd.DataFrame({"city": [None, None]})
-        res_not_empty = apply_filter(all_nan, "city", "is_not_empty", "")
-        assert res_not_empty.empty
-        assert list(res_not_empty.columns) == ["city"]
+    def test_filter_parameters_schema_value_optional_only_for_empty_checks(self):
+        for cond in (FilterCondition.IS_EMPTY, FilterCondition.IS_NOT_EMPTY, "is_empty", "is_not_empty"):
+            params = FilterParameters(column="city", condition=cond)
+            assert params.value == ""
 
-    @pytest.mark.parametrize(("condition", "expected_names"), [("is_empty", ["Bob"]), ("is_not_empty", ["Alice"])])
-    def test_replay_filter_empty_checks_without_value(self, condition, expected_names):
-        from app.services.transformation_service.registry import apply_logged_transformation
+        for cond in ("=", "!="):
+            with pytest.raises(ValidationError):
+                FilterParameters(column="city", condition=cond)
+            params = FilterParameters(column="city", condition=cond, value="")
+            assert params.value == ""
 
-        df = pd.DataFrame({"name": ["Alice", "Bob"], "city": ["NYC", None]})
-        details = {"operation_type": "filter", "parameters": {"column": "city", "condition": condition}}
+        for cond in (">", "<", ">=", "<=", "contains", "not_contains", "starts_with", "ends_with"):
+            with pytest.raises(ValidationError):
+                FilterParameters(column="city", condition=cond)
+            with pytest.raises(ValidationError):
+                FilterParameters(column="city", condition=cond, value="")
 
-        result = apply_logged_transformation(df, "filter", details)
-
-        assert result["name"].tolist() == expected_names
+    def test_filter_distinguishes_empty_string_from_null(self):
+        df = pd.DataFrame(
+            {
+                "id": [1, 2, 3, 4],
+                "note": ["", None, np.nan, "hello"],
+            }
+        )
+        assert apply_filter(df, "note", "=", "")["id"].tolist() == [1]
+        assert apply_filter(df, "note", "!=", "")["id"].tolist() == [2, 3, 4]
+        assert apply_filter(df, "note", "is_empty")["id"].tolist() == [2, 3]
+        assert apply_filter(df, "note", "is_not_empty")["id"].tolist() == [1, 4]
 
 
 class TestSort:
@@ -411,6 +447,27 @@ class TestApplyLoggedTransformationFilterSort:
         details = {"parameters": {"column": "age", "condition": ">=", "value": "28"}}
         replayed = apply_logged_transformation(sample_df, "filter", details)
         direct = apply_filter(sample_df, "age", ">=", "28")
+        pd.testing.assert_frame_equal(replayed, direct)
+
+    @pytest.mark.parametrize(
+        ("condition", "params"),
+        [
+            ("not_contains", {"column": "city", "condition": "not_contains", "value": "york"}),
+            ("starts_with", {"column": "name", "condition": "starts_with", "value": "al"}),
+            ("ends_with", {"column": "city", "condition": "ends_with", "value": "go"}),
+            ("is_empty", {"column": "city", "condition": "is_empty"}),
+            ("is_not_empty", {"column": "city", "condition": "is_not_empty", "value": ""}),
+        ],
+    )
+    def test_expanded_filter_operators_replay_matches_apply_filter(self, condition, params):
+        df = pd.DataFrame(
+            {
+                "name": ["Alice", "Bob", "Charlie"],
+                "city": ["New York", None, "Chicago"],
+            }
+        )
+        replayed = apply_logged_transformation(df, "filter", {"parameters": params})
+        direct = apply_filter(df, params["column"], condition, params.get("value", ""))
         pd.testing.assert_frame_equal(replayed, direct)
 
     def test_sort_replay_matches_apply_sort(self, sample_df):
@@ -1086,6 +1143,20 @@ class TestFillEmpty:
         result = fill_empty(df, fill_value="2 days", column_index=0, strategy="custom")
         assert result["dur"].tolist() == list(pd.to_timedelta(["1 days", "2 days", "3 days"]))
 
+    def test_fill_custom_timedelta_column_rejects_non_duration(self):
+        # A timedelta column fell through to the passthrough: a text value
+        # silently rewrote it as object dtype holding a mix of Timedelta
+        # and plain strings, and a number was stored as-is — the same
+        # silent corruption the datetime and numeric branches already
+        # reject. Only real durations (Timedelta, parseable strings) fill.
+        df = pd.DataFrame({"dur": pd.to_timedelta(["1 days", None, "3 days"])})
+        with pytest.raises(TransformationError, match="Cannot fill timedelta column"):
+            fill_empty(df, fill_value="abc", column_index=0, strategy="custom")
+        with pytest.raises(TransformationError, match="Cannot fill timedelta column"):
+            fill_empty(df, fill_value=5, column_index=0, strategy="custom")
+        result = fill_empty(df, fill_value=pd.Timedelta("2 days"), column_index=0, strategy="custom")
+        assert result["dur"].tolist() == list(pd.to_timedelta(["1 days", "2 days", "3 days"]))
+
     def test_fill_mode_timedelta_column_still_works(self):
         # Mode on a timedelta column fills a real Timedelta and must keep
         # working, like mode on a datetime column.
@@ -1538,6 +1609,23 @@ class TestCastDataType:
         assert result["age"].iloc[0] == "30"
         assert result["age"].iloc[1] == "25"
 
+    def test_cast_to_string_preserves_missing_values(self):
+        df = pd.DataFrame(
+            {
+                "obj": ["hello", None, np.nan],
+                "flt": [1.5, np.nan, 2.5],
+                "nullable_int": pd.Series([10, pd.NA, 30], dtype="Int64"),
+                "dt": pd.to_datetime(["2024-01-01", None, "2024-01-03"]),
+            }
+        )
+
+        for col in ("obj", "flt", "nullable_int", "dt"):
+            result = cast_data_type(df, col, "string")
+            assert isinstance(result[col].iloc[0], str)
+            assert pd.isna(result[col].iloc[1])
+
+        assert pd.isna(cast_data_type(df, "obj", "string")["obj"].iloc[2])
+
     def test_cast_to_integer(self):
         df = pd.DataFrame({"val": ["1", "2", None]})
         result = cast_data_type(df, "val", "integer")
@@ -1859,6 +1947,18 @@ class TestStandardizeDates:
         result = standardize_dates(df, "d", "iso")
         assert result["d"].tolist() == ["2026-05-20", "2026-04-03", "2026-03-26"]
 
+    def test_year_first_dates_are_not_read_day_first(self):
+        """26-03-2026 makes the column day-first, but 2026-02-03 is still 3 February."""
+        df = pd.DataFrame({"d": ["2026-02-03", "26-03-2026", "2026-02-03 10:30:00"]})
+        result = standardize_dates(df, "d", "iso")
+        assert result["d"].tolist() == ["2026-02-03", "2026-03-26", "2026-02-03"]
+
+    def test_year_first_dates_with_mixed_offsets_are_not_read_day_first(self):
+        """The per-value fallback for mixed UTC offsets keeps year-first dates too."""
+        df = pd.DataFrame({"d": ["2026-02-03T10:00:00+05:30", "2026-02-03T10:00:00Z", "26-03-2026"]})
+        result = standardize_dates(df, "d", "iso")
+        assert result["d"].tolist() == ["2026-02-03", "2026-02-03", "2026-03-26"]
+
     def test_unparseable_values_survive_verbatim(self):
         df = pd.DataFrame({"d": ["2026-05-20", "UNKNOWN", "Yesterday", "26-03-2026"]})
         result = standardize_dates(df, "d", "iso")
@@ -2137,6 +2237,41 @@ class TestApplyLoggedTransformation:
         )
         assert result["name"].tolist() == ["Alice", "Bob"]
 
+    # ---------------------------------------------------------------- splitCol
+    def test_split_col(self):
+        df = pd.DataFrame({"full": ["Lovelace, Ada", "Turing, Alan"], "age": [36, 41]})
+        result = apply_logged_transformation(
+            df,
+            "splitCol",
+            {
+                "split_col_params": {
+                    "column": "full",
+                    "delimiter": ", ",
+                    "new_columns": ["last_name", "first_name"],
+                    "drop_source": True,
+                }
+            },
+        )
+        assert list(result.columns) == ["last_name", "first_name", "age"]
+        assert result["last_name"].tolist() == ["Lovelace", "Turing"]
+        assert result["first_name"].tolist() == ["Ada", "Alan"]
+
+    # -------------------------------------------------------------- concatCols
+    def test_concat_cols(self):
+        df = pd.DataFrame({"first": ["Ada", "Grace"], "last": ["Lovelace", None]})
+        result = apply_logged_transformation(
+            df,
+            "concatCols",
+            {
+                "concat_cols_params": {
+                    "columns": ["first", "last"],
+                    "separator": " ",
+                    "new_column": "full_name",
+                }
+            },
+        )
+        assert result["full_name"].tolist() == ["Ada Lovelace", "Grace"]
+
     # ------------------------------------------------------------------ dropNa
     def test_drop_na_all_columns(self):
         df = pd.DataFrame({"name": ["Alice", None], "age": [30, None]})
@@ -2211,3 +2346,259 @@ class TestStringReplace:
         result = string_replace(sample_df, "city", "New York", "Los Angeles")
         assert result.columns.tolist() == sample_df.columns.tolist()
         assert len(result) == len(sample_df)
+
+    def test_preserves_missing_values_across_dtypes(self):
+        df = pd.DataFrame(
+            {
+                "text": ["foo", None, np.nan, "nan"],
+                "num": [1.5, np.nan, 2.5, 3.5],
+                "nullable_int": pd.Series([10, pd.NA, 30, 40], dtype="Int64"),
+            }
+        )
+
+        text_res = string_replace(df, "text", "nan", "missing_label")
+        assert text_res["text"].iloc[0] == "foo"
+        assert pd.isna(text_res["text"].iloc[1])
+        assert pd.isna(text_res["text"].iloc[2])
+        assert text_res["text"].iloc[3] == "missing_label"
+
+        num_res = string_replace(df, "num", "1", "9")
+        assert num_res["num"].iloc[0] == "9.5"
+        assert pd.isna(num_res["num"].iloc[1])
+
+        int_res = string_replace(df, "nullable_int", "10", "99")
+        assert int_res["nullable_int"].iloc[0] == "99"
+        assert pd.isna(int_res["nullable_int"].iloc[1])
+
+
+class TestSplitColumn:
+    def test_splits_column_keeping_source_right_after_it(self):
+        df = pd.DataFrame(
+            {
+                "id": [1, 2],
+                "full_name": ["Lovelace, Ada", "Turing, Alan"],
+                "city": ["London", "Manchester"],
+            }
+        )
+        result = split_column(df, "full_name", ", ", ["last_name", "first_name"], drop_source=False)
+        assert list(result.columns) == ["id", "full_name", "last_name", "first_name", "city"]
+        assert result["last_name"].tolist() == ["Lovelace", "Turing"]
+        assert result["first_name"].tolist() == ["Ada", "Alan"]
+
+    def test_splits_column_replacing_source_when_drop_source_true(self):
+        df = pd.DataFrame(
+            {
+                "id": [1, 2],
+                "full_name": ["Lovelace, Ada", "Turing, Alan"],
+                "city": ["London", "Manchester"],
+            }
+        )
+        result = split_column(df, "full_name", ", ", ["last_name", "first_name"], drop_source=True)
+        assert list(result.columns) == ["id", "last_name", "first_name", "city"]
+
+    def test_keeps_remainder_in_last_new_column(self):
+        df = pd.DataFrame({"name": ["Turing, Alan, M", "Lovelace, Ada"]})
+        result = split_column(df, "name", ", ", ["last_name", "first_name"])
+        assert result["last_name"].tolist() == ["Turing", "Lovelace"]
+        assert result["first_name"].tolist() == ["Alan, M", "Ada"]
+
+    def test_short_rows_and_empty_cells_leave_extra_columns_empty(self):
+        df = pd.DataFrame({"name": ["Lovelace, Ada", "Cher", "", None, np.nan]})
+        result = split_column(df, "name", ", ", ["part1", "part2", "part3"])
+        assert list(result.columns) == ["name", "part1", "part2", "part3"]
+        assert result.loc[0, "part1"] == "Lovelace"
+        assert result.loc[0, "part2"] == "Ada"
+        assert pd.isna(result.loc[0, "part3"])
+        assert result.loc[1, "part1"] == "Cher"
+        assert pd.isna(result.loc[1, "part2"])
+        assert pd.isna(result.loc[1, "part3"])
+        for row_idx in (2, 3, 4):
+            assert pd.isna(result.loc[row_idx, "part1"])
+            assert pd.isna(result.loc[row_idx, "part2"])
+            assert pd.isna(result.loc[row_idx, "part3"])
+
+    def test_regex_metacharacters_matched_literally(self):
+        for delim, value, expected in [
+            (".", "a.b.c", ["a", "b.c"]),
+            ("|", "a|b|c", ["a", "b|c"]),
+            ("+", "a+b+c", ["a", "b+c"]),
+            ("[", "a[b[c", ["a", "b[c"]),
+        ]:
+            df = pd.DataFrame({"raw": [value]})
+            result = split_column(df, "raw", delim, ["left", "right"], drop_source=True)
+            assert [result.loc[0, "left"], result.loc[0, "right"]] == expected
+
+    def test_non_text_columns_rejected_with_cast_data_type_hint(self):
+        df = pd.DataFrame(
+            {
+                "int_col": [1, 2],
+                "float_col": [1.5, 2.5],
+                "bool_col": [True, False],
+                "nullable_bool": pd.Series([True, None], dtype=object),
+                "mixed_obj": pd.Series(["a,b", 123], dtype=object),
+                "date_col": pd.to_datetime(["2026-01-01", "2026-01-02"]),
+                "timedelta_col": pd.to_timedelta(["1 days", "2 days"]),
+            }
+        )
+        for col in ["int_col", "float_col", "bool_col", "nullable_bool", "mixed_obj", "date_col", "timedelta_col"]:
+            with pytest.raises(TransformationError, match="Cast Data Type"):
+                split_column(df, col, ",", ["c1", "c2"])
+
+    def test_all_null_column_and_filtered_index_preserved(self):
+        df = pd.DataFrame({"id": [10, 20, 30], "notes": [np.nan, np.nan, np.nan]})
+        filtered = df[df["id"] >= 20]
+        result = split_column(filtered, "notes", ",", ["n1", "n2"])
+        assert list(result.index) == [1, 2]
+        assert result["n1"].isna().all()
+        assert result["n2"].isna().all()
+
+    def test_does_not_mutate_input_dataframe(self):
+        df = pd.DataFrame({"full": ["a,b", "c,d"]})
+        original = df.copy()
+        _ = split_column(df, "full", ",", ["first", "second"], drop_source=True)
+        pd.testing.assert_frame_equal(df, original)
+
+
+class TestConcatColumns:
+    def test_joins_columns_in_given_order(self):
+        df = pd.DataFrame({"first": ["Ada", "Alan"], "last": ["Lovelace", "Turing"]})
+        result = concat_columns(df, ["last", "first"], ", ", "formatted")
+        assert result["formatted"].tolist() == ["Lovelace, Ada", "Turing, Alan"]
+        assert "first" in result.columns and "last" in result.columns
+
+    def test_skip_nulls_true_omits_empty_values_and_separators(self):
+        df = pd.DataFrame(
+            {
+                "first": ["Grace", None, "Ada", None, ""],
+                "middle": ["", "M", None, None, ""],
+                "last": [None, "Turing", "Lovelace", None, ""],
+            }
+        )
+        result = concat_columns(df, ["first", "middle", "last"], " ", "full_name", skip_nulls=True)
+        assert result.loc[0, "full_name"] == "Grace"
+        assert result.loc[1, "full_name"] == "M Turing"
+        assert result.loc[2, "full_name"] == "Ada Lovelace"
+        assert pd.isna(result.loc[3, "full_name"])
+        assert pd.isna(result.loc[4, "full_name"])
+
+    def test_skip_nulls_false_returns_empty_when_any_value_missing(self):
+        df = pd.DataFrame(
+            {
+                "first": ["Ada", "Grace", "Alan"],
+                "last": ["Lovelace", None, ""],
+            }
+        )
+        result = concat_columns(df, ["first", "last"], " ", "full_name", skip_nulls=False)
+        assert result.loc[0, "full_name"] == "Ada Lovelace"
+        assert pd.isna(result.loc[1, "full_name"])
+        assert pd.isna(result.loc[2, "full_name"])
+
+    def test_mixed_types_and_whole_number_floats_without_trailing_dot_zero(self):
+        df = pd.DataFrame(
+            {
+                "city": ["Delhi", "Mumbai", "Pune"],
+                "pin": [110001.0, np.nan, 411001.0],
+                "rate": [12.5, 10.0, 8.25],
+                "active": [True, False, True],
+            }
+        )
+        result = concat_columns(df, ["city", "pin", "rate", "active"], "-", "summary", skip_nulls=True)
+        assert result["summary"].tolist() == [
+            "Delhi-110001-12.5-True",
+            "Mumbai-10-False",
+            "Pune-411001-8.25-True",
+        ]
+
+    def test_empty_separator_and_drop_sources(self):
+        df = pd.DataFrame({"prefix": ["INV", "INV"], "num": [101, 102], "amount": [50, 75]})
+        result = concat_columns(df, ["prefix", "num"], "", "invoice_id", drop_sources=True)
+        assert list(result.columns) == ["amount", "invoice_id"]
+        assert result["invoice_id"].tolist() == ["INV101", "INV102"]
+
+    def test_does_not_mutate_input_dataframe(self):
+        df = pd.DataFrame({"a": ["x"], "b": ["y"]})
+        original = df.copy()
+        _ = concat_columns(df, ["a", "b"], "-", "ab", drop_sources=True)
+        pd.testing.assert_frame_equal(df, original)
+
+    def test_preserves_datetime_fractional_seconds_and_utc_offsets(self):
+        df = pd.DataFrame(
+            {
+                "event": ["a", "b", "c", "d"],
+                "ts_utc": pd.to_datetime(
+                    [
+                        "2026-01-15 12:30:45+00:00",
+                        "2026-01-15 12:30:45.123456+00:00",
+                        "2026-01-15 12:30:45.123456789+00:00",
+                        None,
+                    ],
+                    format="ISO8601",
+                ),
+                "ts_offset": pd.to_datetime(
+                    [
+                        "2026-01-15 00:00:00+05:30",
+                        "2026-01-15 00:00:00.500000+05:30",
+                        "2026-01-15 00:00:00+05:30",
+                        "2026-01-15 00:00:00+05:30",
+                    ],
+                    format="ISO8601",
+                ),
+                "date_only": pd.to_datetime(["2026-01-15", "2026-01-16", "2026-01-17", None]),
+            }
+        )
+
+        res_utc = concat_columns(df, ["event", "ts_utc"], "|", "key", drop_sources=True)
+        assert list(res_utc.columns) == ["ts_offset", "date_only", "key"]
+        assert res_utc["key"].tolist() == [
+            "a|2026-01-15 12:30:45+00:00",
+            "b|2026-01-15 12:30:45.123456+00:00",
+            "c|2026-01-15 12:30:45.123456789+00:00",
+            "d",
+        ]
+        # Distinct source timestamps remain distinct after concatenation
+        assert len(set(res_utc["key"].iloc[:3])) == 3
+
+        res_offset = concat_columns(df, ["event", "ts_offset"], "|", "key_off")
+        assert res_offset["key_off"].iloc[0] == "a|2026-01-15 00:00:00+05:30"
+        assert res_offset["key_off"].iloc[1] == "b|2026-01-15 00:00:00.500000+05:30"
+
+        res_date = concat_columns(df, ["event", "date_only"], "|", "key_date")
+        assert res_date["key_date"].tolist() == [
+            "a|2026-01-15",
+            "b|2026-01-16",
+            "c|2026-01-17",
+            "d",
+        ]
+
+
+class TestMeltBlankNames:
+    def test_melt_params_rejects_empty_and_whitespace(self):
+        from pydantic import ValidationError
+
+        from app.schemas.transforms import MeltParams
+
+        with pytest.raises(ValidationError, match="cannot be empty or whitespace-only"):
+            MeltParams(id_vars=["id"], var_name="", value_name="val")
+
+        with pytest.raises(ValidationError, match="cannot be empty or whitespace-only"):
+            MeltParams(id_vars=["id"], var_name="var", value_name="   ")
+
+    def test_melt_dataframe_rejects_empty_and_whitespace(self):
+        from app.services.transformation_service.reshape import melt_dataframe
+
+        df = pd.DataFrame({"id": [1, 2], "a": [10, 20]})
+        with pytest.raises(TransformationError, match="cannot be empty or whitespace-only"):
+            melt_dataframe(df, {"id_vars": ["id"], "var_name": "", "value_name": "val"})
+
+        with pytest.raises(TransformationError, match="cannot be empty or whitespace-only"):
+            melt_dataframe(df, {"id_vars": ["id"], "var_name": "var", "value_name": "   "})
+
+    @pytest.mark.parametrize("name", [" amount ", "   "])
+    def test_replay_preserves_recorded_headers(self, name):
+        from app.services.transformation_service import apply_logged_transformation
+
+        df = pd.DataFrame({"id": [1], "a": [10]})
+        details = {"melt_params": {"id_vars": ["id"], "value_name": name}}
+        replayed = apply_logged_transformation(df, "melt", details, replay=True)
+        assert replayed.columns.tolist() == ["id", "variable", name]
+        assert replayed[name].tolist() == [10]

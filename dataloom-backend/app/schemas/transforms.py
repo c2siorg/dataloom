@@ -5,7 +5,7 @@ import uuid
 from enum import StrEnum
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, FiniteFloat, field_validator, model_validator
 
 from app.schemas.enums import AggFunc, DropDup, FillStrategy, FilterCondition, OperationType
 
@@ -193,8 +193,8 @@ class ScaleNumericParams(BaseModel):
 
     column: str
     method: ScalingMethod = ScalingMethod.minmax
-    target_min: float = 0.0
-    target_max: float = 1.0
+    target_min: float = Field(default=0.0, allow_inf_nan=False)
+    target_max: float = Field(default=1.0, allow_inf_nan=False)
     output_column: str | None = None
 
     @model_validator(mode="after")
@@ -332,6 +332,132 @@ class TextTransformParams(BaseModel):
     output_column: str | None = None
 
 
+class DateComponent(StrEnum):
+    """Supported datetime component fields."""
+
+    year = "year"
+    month = "month"
+    day = "day"
+    day_of_week = "day_of_week"
+    hour = "hour"
+    quarter = "quarter"
+
+
+class ExtractDatePartParams(BaseModel):
+    """Parameters for extracting individual date or time components."""
+
+    column: str
+    component: DateComponent = DateComponent.year
+    output_column: str | None = None
+
+
+class RollingAggFunc(StrEnum):
+    """Supported rolling and cumulative window aggregation functions."""
+
+    mean = "mean"
+    sum = "sum"
+    min = "min"
+    max = "max"
+    std = "std"
+    median = "median"
+    cumsum = "cumsum"
+    cummax = "cummax"
+    cummin = "cummin"
+
+
+class RollingWindowParams(BaseModel):
+    """Parameters for computing rolling or cumulative window aggregations on a numeric column."""
+
+    column: str
+    func: RollingAggFunc = RollingAggFunc.mean
+    window_size: int = Field(default=3, ge=1, le=1000)
+    min_periods: int | None = Field(default=None, ge=1, le=1000)
+    center: bool = False
+    output_column: str | None = None
+
+    @model_validator(mode="after")
+    def validate_min_periods(self):
+        cumulative_funcs = {RollingAggFunc.cumsum, RollingAggFunc.cummax, RollingAggFunc.cummin}
+        if self.func not in cumulative_funcs and self.min_periods is not None and self.min_periods > self.window_size:
+            raise ValueError(f"min_periods ({self.min_periods}) cannot exceed window_size ({self.window_size})")
+        return self
+
+
+class RankMethod(StrEnum):
+    """Supported tie-breaking methods for numeric ranking."""
+
+    average = "average"
+    min = "min"
+    max = "max"
+    first = "first"
+    dense = "dense"
+
+
+class RankNaOption(StrEnum):
+    """How missing values are handled when ranking."""
+
+    keep = "keep"
+    top = "top"
+    bottom = "bottom"
+
+
+class RankNumericParams(BaseModel):
+    """Parameters for computing rank or percentile rank on a numeric column."""
+
+    column: str
+    method: RankMethod = RankMethod.average
+    ascending: bool = True
+    pct: bool = False
+    na_option: RankNaOption = RankNaOption.keep
+    output_column: str | None = None
+
+
+class CoalesceColsParams(BaseModel):
+    """Parameters for coalescing multiple columns into the first non-null value."""
+
+    columns: list[str] = Field(min_length=2)
+    output_column: str
+    drop_source_columns: bool = False
+
+    @field_validator("output_column")
+    @classmethod
+    def output_column_not_blank(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("output_column must not be empty")
+        return v.strip()
+
+
+class RoundingMode(StrEnum):
+    """Supported rounding modes for numeric columns."""
+
+    round = "round"
+    floor = "floor"
+    ceil = "ceil"
+    trunc = "trunc"
+
+
+class RoundNumericParams(BaseModel):
+    """Parameters for rounding, flooring, ceiling, or truncating a numeric column."""
+
+    column: str
+    mode: RoundingMode = RoundingMode.round
+    decimals: int = Field(default=0, ge=-6, le=12)
+    output_column: str | None = None
+
+
+MappingValue = str | int | FiniteFloat | bool | None
+
+
+class MapValuesParams(BaseModel):
+    """Parameters for mapping discrete column values via a lookup dictionary."""
+
+    column: str
+    mapping: dict[str, MappingValue] = Field(min_length=1)
+    default_value: MappingValue = None
+    preserve_unmapped: bool = True
+    output_column: str | None = None
+
+
 class TrimWhitespaceParams(BaseModel):
     """Parameters for trimming whitespace from columns."""
 
@@ -396,6 +522,84 @@ class StringReplaceParams(BaseModel):
         return v
 
 
+class SplitColumnParams(BaseModel):
+    """Parameters for splitting a text column on a literal delimiter."""
+
+    column: str
+    delimiter: str = Field(min_length=1, max_length=100)
+    new_columns: list[str] = Field(min_length=2, max_length=20)
+    drop_source: bool = False
+
+    @field_validator("column")
+    @classmethod
+    def column_must_not_be_blank(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("column must not be empty")
+        return v
+
+    @field_validator("new_columns")
+    @classmethod
+    def validate_new_columns(cls, v: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for raw in v:
+            name = raw.strip() if isinstance(raw, str) else ""
+            if not name:
+                raise ValueError("Output column names must not be empty or whitespace")
+            if len(name) > 255:
+                raise ValueError("Output column names must be at most 255 characters")
+            if name in seen:
+                raise ValueError(f"Duplicate output column name '{name}' in new_columns")
+            seen.add(name)
+            cleaned.append(name)
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_no_source_clash(self):
+        source_stripped = self.column.strip()
+        for name in self.new_columns:
+            if name == source_stripped:
+                raise ValueError(f"Output column '{name}' clashes with source column '{self.column}'")
+        return self
+
+
+class ConcatColumnsParams(BaseModel):
+    """Parameters for concatenating two or more columns into a new column."""
+
+    columns: list[str] = Field(min_length=2, max_length=50)
+    separator: str = Field(default="", max_length=100)
+    new_column: str = Field(min_length=1, max_length=255)
+    skip_nulls: bool = True
+    drop_sources: bool = False
+
+    @field_validator("columns")
+    @classmethod
+    def validate_columns(cls, v: list[str]) -> list[str]:
+        seen: set[str] = set()
+        for col in v:
+            if not isinstance(col, str) or not col.strip():
+                raise ValueError("Source column names must not be empty or whitespace")
+            stripped = col.strip()
+            if stripped in seen:
+                raise ValueError(f"Duplicate column '{col}' in columns")
+            seen.add(stripped)
+        return v
+
+    @field_validator("new_column")
+    @classmethod
+    def validate_new_column(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("new_column must not be empty or whitespace")
+        return v.strip()
+
+    @model_validator(mode="after")
+    def validate_no_source_clash(self):
+        source_stripped = {c.strip() for c in self.columns}
+        if self.new_column in source_stripped:
+            raise ValueError(f"Output column '{self.new_column}' clashes with a source column")
+        return self
+
+
 class DropDuplicates(BaseModel):
     """Parameters for dropping duplicate rows."""
 
@@ -444,6 +648,14 @@ class MeltParams(BaseModel):
     var_name: str = "variable"
     value_name: str = "value"
 
+    @field_validator("var_name", "value_name")
+    @classmethod
+    def _validate_non_blank_name(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("var_name and value_name cannot be empty or whitespace-only")
+        return stripped
+
 
 # --- Transformation input/output schemas ---
 class SampleParams(BaseModel):
@@ -485,6 +697,14 @@ class TransformationInput(BaseModel):
     math_transform_params: MathTransformParams | None = None
     bin_numeric_params: BinNumericParams | None = None
     text_transform_params: TextTransformParams | None = None
+    split_col_params: SplitColumnParams | None = None
+    concat_cols_params: ConcatColumnsParams | None = None
+    extract_date_part_params: ExtractDatePartParams | None = None
+    rolling_window_params: RollingWindowParams | None = None
+    rank_numeric_params: RankNumericParams | None = None
+    coalesce_cols_params: CoalesceColsParams | None = None
+    round_numeric_params: RoundNumericParams | None = None
+    map_values_params: MapValuesParams | None = None
 
 
 class BasicQueryResponse(BaseModel):

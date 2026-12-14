@@ -1,5 +1,12 @@
 # DataLoom
 
+> [!IMPORTANT]
+> **DataLoom is moving to [TensorMap](https://github.com/c2siorg/tensormap).** We plan to bring DataLoom’s data preparation tools into TensorMap so you can clean and transform data, build models, and evaluate them in one place.
+>
+> During the transition, only repository collaborators can open new pull requests here. If you already have a pull request open, you don’t need to resubmit it. Issues and comments remain open.
+>
+> Thank you to everyone who helped build DataLoom, including our Google Summer of Code contributors and mentors.
+
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 
 A web-based GUI for data wrangling — manage and transform tabular datasets (CSV, TSV, JSON, XLS, XLSX, Parquet) through a graphical interface powered by pandas, without writing code.
@@ -73,7 +80,7 @@ dataloom/
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+For new contributions, see [TensorMap’s contribution guide](https://github.com/c2siorg/tensormap/blob/main/CONTRIBUTING.md). If you’re working on an existing DataLoom pull request, follow the [DataLoom guidelines](CONTRIBUTING.md).
 
 ## License
 

@@ -10,7 +10,23 @@ import Select from "../common/Select";
 import { useProjectContext } from "../../context/ProjectContext";
 import Button from "../common/Button";
 
-const CONDITIONS = [
+export type FilterCondition =
+  | "="
+  | "!="
+  | ">"
+  | "<"
+  | ">="
+  | "<="
+  | "contains"
+  | "not_contains"
+  | "starts_with"
+  | "ends_with"
+  | "is_empty"
+  | "is_not_empty";
+
+const VALUELESS_CONDITIONS = new Set<FilterCondition>(["is_empty", "is_not_empty"]);
+
+const CONDITIONS: { value: FilterCondition; label: string }[] = [
   { value: "=", label: "=" },
   { value: "!=", label: "!= (not equal)" },
   { value: ">", label: ">" },
@@ -28,11 +44,16 @@ const CONDITIONS = [
 const NO_VALUE_CONDITIONS = new Set(["is_empty", "is_not_empty"]);
 
 const FilterForm = ({ projectId, onClose, onCapture }: TransformFormProps) => {
-  const [filterParams, setFilterParams] = useState({
+  const [filterParams, setFilterParams] = useState<{
+    column: string;
+    condition: FilterCondition;
+    value: string;
+  }>({
     column: "",
     condition: "=",
     value: "",
   });
+  const isValuelessCondition = VALUELESS_CONDITIONS.has(filterParams.condition);
   const [loading, setLoading] = useState(false);
   const { error, setError, clearError, handleError } = useError();
   const { pageSize, isPreviewMode, enterPreviewMode, cancelPreview } = useProjectContext();
@@ -45,10 +66,19 @@ const FilterForm = ({ projectId, onClose, onCapture }: TransformFormProps) => {
   const isValueDisabled = NO_VALUE_CONDITIONS.has(filterParams.condition);
 
   const handleInputChange = (e: ChangeEvent<HTMLInputElement>) => {
-    setFilterParams({
-      ...filterParams,
+    setFilterParams((p) => ({
+      ...p,
       [e.target.name]: e.target.value,
-    });
+    }));
+  };
+
+  const handleConditionChange = (value: string) => {
+    const nextCondition = value as FilterCondition;
+    setFilterParams((p) => ({
+      ...p,
+      condition: nextCondition,
+      value: VALUELESS_CONDITIONS.has(nextCondition) ? "" : p.value,
+    }));
   };
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
@@ -66,7 +96,7 @@ const FilterForm = ({ projectId, onClose, onCapture }: TransformFormProps) => {
         operation_type: FILTER,
         parameters: {
           ...filterParams,
-          value: isValueDisabled ? "" : filterParams.value,
+          value: isValuelessCondition ? "" : filterParams.value,
         },
       };
       if (captureStep(onCapture, payload)) return;
@@ -122,13 +152,7 @@ const FilterForm = ({ projectId, onClose, onCapture }: TransformFormProps) => {
           <label className="block mb-1 text-sm font-medium text-foreground">Condition:</label>
           <Select
             value={filterParams.condition}
-            onChange={(value) =>
-              setFilterParams((p) => ({
-                ...p,
-                condition: value,
-                value: NO_VALUE_CONDITIONS.has(value) ? "" : p.value,
-              }))
-            }
+            onChange={handleConditionChange}
             options={CONDITIONS}
           />
         </div>
@@ -140,9 +164,9 @@ const FilterForm = ({ projectId, onClose, onCapture }: TransformFormProps) => {
             data-testid="filter-value"
             value={isValueDisabled ? "" : filterParams.value}
             onChange={handleInputChange}
-            disabled={isValueDisabled}
+            disabled={isValuelessCondition}
             className="border border-app-border rounded-md px-3 py-2 w-full bg-surface text-foreground focus:ring-2 focus:ring-blue-500 focus:border-blue-500 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
-            required={!isValueDisabled}
+            required={!isValuelessCondition}
           />
         </div>
         <div className="flex justify-between">

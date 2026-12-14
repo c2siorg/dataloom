@@ -11,6 +11,7 @@ from app.services import project_service
 from app.services.pipeline_service import apply_pipeline, check_steps_compatibility, pipeline_steps
 from app.services.project_service import commit_undoable_change
 from app.services.transformation_service import TransformationError
+from app.services.working_copy_service import committed_working_path
 from app.utils.pandas_helpers import read_table_safe
 
 
@@ -338,7 +339,7 @@ class TestCommitUndoableChange:
 
     def test_logs_every_entry_in_order_as_one_undo_step(self, db, project_id):
         project = db.query(models.Project).filter(models.Project.project_id == uuid.UUID(project_id)).first()
-        df = read_table_safe(project.file_path)
+        df = read_table_safe(committed_working_path(project))
 
         commit_undoable_change(
             db,
@@ -357,13 +358,13 @@ class TestCommitUndoableChange:
         step = db.query(models.UndoStep).filter(models.UndoStep.project_id == project.project_id).one()
         assert {log.undo_step_id for log in logs} == {step.id}
         assert [entry["action_type"] for entry in step.entries] == ["filter", "sort"]
-        assert len(read_table_safe(project.file_path)) == 1
+        assert len(read_table_safe(committed_working_path(project))) == 1
 
     def test_restores_the_file_and_reraises_when_logging_fails(self, db, project_id, monkeypatch):
         """The file must never stay transformed with no log behind it."""
         project = db.query(models.Project).filter(models.Project.project_id == uuid.UUID(project_id)).first()
         original_bytes = Path(project.file_path).read_bytes()
-        df = read_table_safe(project.file_path)
+        df = read_table_safe(committed_working_path(project))
 
         def boom(*args, **kwargs):
             raise RuntimeError("db log failure")

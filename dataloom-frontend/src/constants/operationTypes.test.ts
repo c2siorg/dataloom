@@ -27,4 +27,12 @@ test("operation type constants match backend contract", () => {
   expect(ops.MATH_TRANSFORM).toBe("mathTransform");
   expect(ops.BIN_NUMERIC).toBe("binNumeric");
   expect(ops.TEXT_TRANSFORM).toBe("textTransform");
+  expect(ops.SPLIT_COLUMN).toBe("splitCol");
+  expect(ops.CONCAT_COLUMNS).toBe("concatCols");
+  expect(ops.EXTRACT_DATE_PART).toBe("extractDatePart");
+  expect(ops.ROLLING_WINDOW).toBe("rollingWindow");
+  expect(ops.RANK_NUMERIC).toBe("rankNumeric");
+  expect(ops.COALESCE_COLS).toBe("coalesceCols");
+  expect(ops.ROUND_NUMERIC).toBe("roundNumeric");
+  expect(ops.MAP_VALUES).toBe("mapValues");
 });

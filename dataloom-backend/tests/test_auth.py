@@ -7,6 +7,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from app import models
 from app.services.auth_service import create_user, verify_password
 from tests.conftest import TEST_USER_PASSWORD
@@ -485,6 +487,86 @@ class TestPasswordReset:
 
         db.refresh(user)
         assert verify_password("oldpassword123", user.password_hash)
+
+    def test_reset_password_stale_token_object_cannot_reuse_consumed_token(self, db):
+        """A second caller holding a pre-validated used=False token object is rejected."""
+        from app.services.auth_service import reset_user_password, validate_reset_token
+
+        user = create_user(db, "race@example.com", "Oldpassword@123")
+        raw_token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+        db.add(
+            models.PasswordResetToken(
+                user_id=user.id,
+                token_hash=token_hash,
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            )
+        )
+        db.commit()
+
+        first_token = validate_reset_token(db, raw_token)
+        # Snapshot an un-refreshed token representing a concurrent caller that
+        # already passed validate_reset_token before the first reset committed.
+        stale_token = models.PasswordResetToken(
+            id=first_token.id,
+            user_id=first_token.user_id,
+            token_hash=first_token.token_hash,
+            expires_at=first_token.expires_at,
+            used=False,
+        )
+
+        reset_user_password(db, first_token, "Firstpass@123")
+
+        with pytest.raises(ValueError, match="Invalid or expired reset token"):
+            reset_user_password(db, stale_token, "Secondpass@123")
+
+        db.refresh(user)
+        assert verify_password("Firstpass@123", user.password_hash)
+        assert not verify_password("Secondpass@123", user.password_hash)
+
+    def test_reset_password_raced_token_consumed_before_reset_returns_400(self, anon_client, db, monkeypatch):
+        """POST /auth/reset-password returns 400 if the token is consumed between validate and reset."""
+        from sqlmodel import Session
+
+        from app.services import auth_service
+
+        user = create_user(db, "httprace@example.com", "Oldpassword@123")
+        raw_token = secrets.token_urlsafe(32)
+        token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+        db.add(
+            models.PasswordResetToken(
+                user_id=user.id,
+                token_hash=token_hash,
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            )
+        )
+        db.commit()
+
+        real_validate = auth_service.validate_reset_token
+        raced = {"done": False}
+
+        def _validate_then_race(session, token_str):
+            token_obj = real_validate(session, token_str)
+            if not raced["done"]:
+                raced["done"] = True
+                # Simulate another concurrent request consuming the token right
+                # after this request passed validate_reset_token.
+                with Session(db.get_bind()) as winner_db:
+                    winner_token = real_validate(winner_db, token_str)
+                    auth_service.reset_user_password(winner_db, winner_token, "Winnerpass@123")
+            return token_obj
+
+        monkeypatch.setattr(auth_service, "validate_reset_token", _validate_then_race)
+
+        response = anon_client.post(
+            "/auth/reset-password",
+            json={"token": raw_token, "new_password": "Loserpass@123"},
+        )
+
+        assert response.status_code == 400
+        db.refresh(user)
+        assert verify_password("Winnerpass@123", user.password_hash)
+        assert not verify_password("Loserpass@123", user.password_hash)
 
 
 def test_rate_limit_http_429(anon_client, monkeypatch):

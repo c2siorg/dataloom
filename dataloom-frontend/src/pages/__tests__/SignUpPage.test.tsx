@@ -48,7 +48,9 @@ const renderPage = () =>
 const fillAndSubmit = async (email = "test@example.com", password = "Password1!") => {
   await act(async () => {
     fireEvent.change(screen.getByLabelText(/email/i), { target: { value: email } });
-    fireEvent.change(screen.getByLabelText(/password/i), { target: { value: password } });
+    fireEvent.change(screen.getByLabelText("Password", { exact: true }), {
+      target: { value: password },
+    });
     fireEvent.submit(screen.getByRole("button", { name: /continue/i }).closest("form")!);
   });
 };
@@ -147,5 +149,28 @@ describe("SignUpPage – error handling", () => {
       expect(mockNavigate).toHaveBeenCalled();
     });
     expect(mockShowToast).not.toHaveBeenCalled();
+  });
+});
+
+describe("SignUpPage – password visibility integration", () => {
+  it("toggles the password input between hidden and visible", () => {
+    renderPage();
+
+    const passwordInput = screen.getByLabelText("Password", {
+      exact: true,
+    });
+
+    // Initially, password should be hidden.
+    expect(passwordInput.getAttribute("type")).toBe("password");
+
+    // Show password.
+    fireEvent.click(screen.getByRole("button", { name: "Show password" }));
+
+    expect(passwordInput.getAttribute("type")).toBe("text");
+
+    // Hide password again.
+    fireEvent.click(screen.getByRole("button", { name: "Hide password" }));
+
+    expect(passwordInput.getAttribute("type")).toBe("password");
   });
 });

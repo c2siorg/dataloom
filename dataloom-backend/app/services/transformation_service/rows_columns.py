@@ -28,8 +28,8 @@ def apply_filter(df: pd.DataFrame, column: str, condition: str, value: str = "")
         column: Column name to filter on.
         condition: One of '=', '!=', '>', '<', '>=', '<=', 'contains',
             'not_contains', 'starts_with', 'ends_with', 'is_empty', 'is_not_empty'.
-        value: The comparison value (as string, cast if needed). Ignored for
-            'is_empty' and 'is_not_empty'.
+        value: The comparison value (as string, cast if needed; unused for
+            'is_empty' and 'is_not_empty').
 
     Returns:
         Filtered DataFrame.
@@ -96,9 +96,11 @@ def apply_filter(df: pd.DataFrame, column: str, condition: str, value: str = "")
         "<": lambda col, val: df[col < val],
         ">=": lambda col, val: df[col >= val],
         "<=": lambda col, val: df[col <= val],
-        "contains": lambda col, val: df[col.astype(str).str.contains(val, na=False, case=False, regex=False)],
+        "contains": lambda col, val: df[
+            col.notna() & col.astype(str).str.contains(val, na=False, case=False, regex=False)
+        ],
         "not_contains": lambda col, val: df[
-            col.isna() | ~col.astype(str).str.contains(val, case=False, regex=False, na=False)
+            col.isna() | ~col.astype(str).str.contains(val, na=False, case=False, regex=False)
         ],
         "starts_with": lambda col, val: df[
             col.notna() & col.astype(str).str.lower().str.startswith(val.lower(), na=False)

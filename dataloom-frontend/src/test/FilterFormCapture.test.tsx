@@ -101,4 +101,28 @@ describe("FilterForm in capture mode", () => {
     // Capture mode must not touch the preview/apply path.
     expect(transformProject).not.toHaveBeenCalled();
   });
+
+  it("captures is_empty step with empty value without typing in disabled value input", async () => {
+    const user = userEvent.setup();
+    const onCapture = vi.fn();
+
+    render(<FilterForm projectId="p1" onClose={vi.fn()} onCapture={onCapture} />);
+
+    await user.selectOptions(screen.getByLabelText("Column"), "amount");
+    await user.selectOptions(screen.getByLabelText("Condition"), "is_empty");
+    expect(screen.getByTestId("filter-value")).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Apply Filter" }));
+
+    await waitFor(() => {
+      expect(onCapture).toHaveBeenCalledWith({
+        action_type: FILTER,
+        action_details: {
+          operation_type: FILTER,
+          parameters: { column: "amount", condition: "is_empty", value: "" },
+        },
+      });
+    });
+
+    expect(transformProject).not.toHaveBeenCalled();
+  });
 });

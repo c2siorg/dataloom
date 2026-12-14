@@ -3,20 +3,24 @@
 import hashlib
 import secrets
 import uuid
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import bcrypt
 import jwt
 from fastapi import HTTPException
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlmodel import Session
 
 from app import models
 from app.config import get_settings
 from app.services.file_service import delete_project_files, delete_project_snapshots
+from app.services.working_copy_service import delete_working_versions
 from app.utils.email import send_reset_email
 from app.utils.logging import get_logger
+from app.utils.project_locks import project_write_lock
 
 logger = get_logger(__name__)
 
@@ -159,13 +163,28 @@ def validate_reset_token(db: Session, raw_token: str) -> models.PasswordResetTok
 
 
 def reset_user_password(db: Session, reset_token: models.PasswordResetToken, new_password: str) -> None:
-    """Update user password and mark token as used."""
+    """Atomically claim the reset token and update the user's password."""
+    now = datetime.now(UTC)
+    claimed = db.execute(
+        update(models.PasswordResetToken)
+        .where(
+            models.PasswordResetToken.id == reset_token.id,
+            models.PasswordResetToken.used.is_(False),
+            models.PasswordResetToken.expires_at > now,
+        )
+        .values(used=True)
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    if not claimed:
+        db.rollback()
+        raise ValueError("Invalid or expired reset token")
+
     user = db.query(models.User).filter(models.User.id == reset_token.user_id).first()
     if not user:
+        db.rollback()
         raise ValueError("User not found")
 
     user.password_hash = hash_password(new_password)
-    reset_token.used = True
     db.commit()
     logger.info("Password reset successful for user: %s", user.id)
 
@@ -221,7 +240,14 @@ def delete_user_account(db: Session, user: models.User, password: str) -> None:
     if not verify_password(password, user.password_hash):
         raise ValueError("Incorrect password")
 
-    project_ids = [project.project_id for project in user.projects]
+    project_ids = sorted(project.project_id for project in user.projects)
+    with ExitStack() as locks:
+        for project_id in project_ids:
+            locks.enter_context(project_write_lock(project_id))
+        _delete_user_account_and_files(db, user, project_ids)
+
+
+def _delete_user_account_and_files(db: Session, user: models.User, project_ids: list[uuid.UUID]) -> None:
     file_paths = [project.file_path for project in user.projects]
     inventory_paths = [
         row[0]
@@ -270,5 +296,6 @@ def delete_user_account(db: Session, user: models.User, password: str) -> None:
             logger.exception("Failed to delete inventory file during account deletion: path=%s", inventory_path)
     for project_id in project_ids:
         delete_project_snapshots(project_id)
+        delete_working_versions(project_id)
 
     logger.info("Deleted user account: id=%s, projects_deleted=%d", user.id, len(project_ids))

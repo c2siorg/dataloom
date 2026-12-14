@@ -249,3 +249,150 @@ class TestDeleteCleanup:
         assert response.status_code == 200
         assert db.query(models.ProjectFile).filter_by(project_id=uuid.UUID(project_id)).count() == 0
         assert not stored_path.exists()
+
+
+class TestAtomicAppendCleanup:
+    def test_append_failure_rolls_back_inventory_and_unlinks_stored_file(self, client, db, monkeypatch):
+        from app.api.endpoints import project_files as project_files_ep
+        from app.config import get_settings
+
+        project_id = _upload(client)["project_id"]
+        upload_dir = Path(get_settings().upload_dir)
+
+        def _boom(*_args, **_kwargs):
+            raise RuntimeError("simulated append failure")
+
+        monkeypatch.setattr(project_files_ep, "commit_undoable_change", _boom)
+
+        with pytest.raises(RuntimeError, match="simulated append failure"):
+            _add_file(client, project_id, SAME_COLS_CSV, "rollback_marker.csv")
+
+        assert db.query(models.ProjectFile).filter_by(project_id=uuid.UUID(project_id)).count() == 0
+        assert db.query(models.ProjectChangeLog).filter_by(project_id=uuid.UUID(project_id)).count() == 0
+        assert list(upload_dir.glob("*rollback_marker*")) == []
+
+    def test_raced_exclusive_job_returns_409_without_orphaned_file(self, client, db, test_user, monkeypatch):
+        from sqlmodel import Session
+
+        from app.api.endpoints import project_files as project_files_ep
+        from app.config import get_settings
+
+        project_id = _upload(client)["project_id"]
+        upload_dir = Path(get_settings().upload_dir)
+        real_read_uploaded_table = project_files_ep.read_uploaded_table
+        raced_job_id = uuid.uuid4()
+
+        def _read_and_start_job(path, *args, **kwargs):
+            result = real_read_uploaded_table(path, *args, **kwargs)
+            # Simulate an exclusive job starting right after the upfront check
+            # while the upload is being parsed and before the write lock is taken.
+            if "race_marker" in str(path):
+                with Session(db.get_bind()) as job_db:
+                    if job_db.get(models.Job, raced_job_id) is None:
+                        job_db.add(
+                            models.Job(
+                                id=raced_job_id,
+                                owner_id=test_user.id,
+                                project_id=uuid.UUID(project_id),
+                                kind="revert",
+                                is_exclusive=True,
+                                status=models.JOB_RUNNING,
+                            )
+                        )
+                        job_db.commit()
+            return result
+
+        monkeypatch.setattr(project_files_ep, "read_uploaded_table", _read_and_start_job)
+
+        response = _add_file(client, project_id, SAME_COLS_CSV, "race_marker.csv")
+
+        assert response.status_code == 409
+        assert response.json()["active_job_id"] == str(raced_job_id)
+        assert db.query(models.ProjectFile).filter_by(project_id=uuid.UUID(project_id)).count() == 0
+        assert db.query(models.ProjectChangeLog).filter_by(project_id=uuid.UUID(project_id)).count() == 0
+        assert list(upload_dir.glob("*race_marker*")) == []
+
+    def test_reappend_raced_exclusive_job_returns_409_and_keeps_inventory(self, client, db, test_user, monkeypatch):
+        from contextlib import contextmanager
+
+        from sqlmodel import Session
+
+        from app.api.endpoints import project_files as project_files_ep
+
+        project_id = _upload(client)["project_id"]
+        assert _add_file(client, project_id, SAME_COLS_CSV, "kept_inventory.csv").status_code == 200
+        assert client.post(f"/projects/{project_id}/revert").status_code == 200
+
+        project_file = db.query(models.ProjectFile).filter_by(project_id=uuid.UUID(project_id)).one()
+        stored_path = Path(project_file.file_path)
+        assert stored_path.exists()
+
+        raced_job_id = uuid.uuid4()
+        real_write_lock = project_files_ep.project_write_lock
+
+        @contextmanager
+        def _lock_and_start_job(pid):
+            # Simulate an exclusive job becoming active after the upfront check
+            # and before the write-locked re-check runs.
+            with Session(db.get_bind()) as job_db:
+                if job_db.get(models.Job, raced_job_id) is None:
+                    job_db.add(
+                        models.Job(
+                            id=raced_job_id,
+                            owner_id=test_user.id,
+                            project_id=uuid.UUID(project_id),
+                            kind="revert",
+                            is_exclusive=True,
+                            status=models.JOB_RUNNING,
+                        )
+                    )
+                    job_db.commit()
+            with real_write_lock(pid):
+                yield
+
+        monkeypatch.setattr(project_files_ep, "project_write_lock", _lock_and_start_job)
+
+        response = client.post(f"/projects/{project_id}/files/{project_file.id}/append")
+
+        assert response.status_code == 409
+        assert response.json()["active_job_id"] == str(raced_job_id)
+        assert db.query(models.ProjectFile).filter_by(project_id=uuid.UUID(project_id)).count() == 1
+        assert stored_path.exists()
+        assert client.get(f"/projects/get/{project_id}").json()["total_rows"] == 3
+
+    def test_response_failure_keeps_committed_upload(self, client, db, monkeypatch):
+        from app.api.endpoints import project_files as project_files_ep
+
+        project_id = _upload(client)["project_id"]
+
+        def fail_response(*args, **kwargs):
+            raise RuntimeError("response failed")
+
+        monkeypatch.setattr(project_files_ep, "dataframe_to_response", fail_response)
+        with pytest.raises(RuntimeError, match="response failed"):
+            _add_file(client, project_id, SAME_COLS_CSV)
+
+        stored = db.query(models.ProjectFile).filter_by(project_id=uuid.UUID(project_id)).one()
+        assert Path(stored.file_path).read_bytes() == SAME_COLS_CSV
+
+    def test_deletion_during_upload_removes_uncommitted_file(self, client, db, monkeypatch):
+        from sqlmodel import Session
+
+        from app.api.endpoints import project_files as project_files_ep
+
+        pid = _upload(client)["project_id"]
+        read_upload = project_files_ep.read_uploaded_table
+        uploads = []
+
+        def delete_after_parse(path):
+            parsed = read_upload(path)
+            uploads.append(path)
+            with Session(db.get_bind()) as other:
+                other.delete(other.get(models.Project, uuid.UUID(pid)))
+                other.commit()
+            return parsed
+
+        monkeypatch.setattr(project_files_ep, "read_uploaded_table", delete_after_parse)
+        response = _add_file(client, pid, SAME_COLS_CSV)
+        assert response.status_code == 404, response.text
+        assert len(uploads) == 1 and not uploads[0].exists()

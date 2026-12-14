@@ -1,5 +1,4 @@
 import uuid
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session
@@ -11,8 +10,9 @@ from app.services.dataset_comparison_service import compare_dataframes
 from app.services.file_service import get_original_path
 from app.services.job_service import ensure_no_active_exclusive_job
 from app.services.project_service import delete_checkpoint, get_checkpoints
+from app.services.working_copy_service import committed_working_path
 from app.utils.pandas_helpers import read_table_safe
-from app.utils.project_locks import project_write_lock
+from app.utils.project_locks import project_read_lock, project_write_lock
 
 router = APIRouter()
 
@@ -23,10 +23,15 @@ def get_logs(
     db: Session = Depends(database.get_db),
     _project: models.Project = Depends(dependencies.get_project_or_404),
 ):
+    """Fetch a project's change logs, newest first.
+
+    Ordered by ``change_log_id`` rather than ``timestamp`` because rows
+    committed in the same batch (such as a pipeline Run) share one timestamp.
+    """
     logs = (
         db.query(models.ProjectChangeLog)
         .filter(models.ProjectChangeLog.project_id == project_id)
-        .order_by(models.ProjectChangeLog.timestamp.desc())
+        .order_by(models.ProjectChangeLog.change_log_id.desc())
         .all()
     )
 
@@ -72,31 +77,32 @@ def compare_checkpoint(
     replaying the change log up to the position the checkpoint points at, which
     is the same rule a revert uses.
     """
-    checkpoint = (
-        db.query(models.Checkpoint)
-        .filter(
-            models.Checkpoint.id == checkpoint_id,
-            models.Checkpoint.project_id == project_id,
+    with project_read_lock(project_id):
+        checkpoint = (
+            db.query(models.Checkpoint)
+            .filter(
+                models.Checkpoint.id == checkpoint_id,
+                models.Checkpoint.project_id == project_id,
+            )
+            .first()
         )
-        .first()
-    )
 
-    if checkpoint is None:
-        raise HTTPException(status_code=404, detail="Checkpoint not found")
+        if checkpoint is None:
+            raise HTTPException(status_code=404, detail="Checkpoint not found")
 
-    try:
-        checkpoint_df = replay_service.restore_checkpoint_state(
-            db,
-            project_id,
-            get_original_path(project.file_path),
-            checkpoint.log_position,
-        )
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail="Unable to reconstruct checkpoint dataset") from exc
+        try:
+            checkpoint_df = replay_service.restore_checkpoint_state(
+                db,
+                project_id,
+                get_original_path(project.file_path),
+                checkpoint.log_position,
+            )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Unable to reconstruct checkpoint dataset") from exc
 
-    current_df = read_table_safe(Path(project.file_path))
+        current_df = read_table_safe(committed_working_path(project))
 
     try:
         result = compare_dataframes(

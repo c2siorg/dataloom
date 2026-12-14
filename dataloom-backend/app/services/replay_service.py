@@ -104,7 +104,7 @@ def replay_log_rows(
         if row.action_type == REVERT_ACTION_TYPE:
             df = _restore_target_state(original_df, row.action_details, states)
         else:
-            df = apply_logged_transformation(df, row.action_type, row.action_details)
+            df = apply_logged_transformation(df, row.action_type, row.action_details, replay=True)
         if row.change_log_id in wanted_positions:
             states[row.change_log_id] = df
     return df

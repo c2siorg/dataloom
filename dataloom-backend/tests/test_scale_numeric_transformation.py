@@ -312,6 +312,63 @@ class TestValidationAndGuardrails:
                 target_max=5.0,
             )
 
+    @pytest.mark.parametrize(
+        "target_min,target_max",
+        [
+            (0.0, float("inf")),
+            (float("-inf"), 1.0),
+            (float("-inf"), float("inf")),
+        ],
+    )
+    def test_non_finite_target_bounds_rejected(self, target_min, target_max):
+        """Infinite target bounds are rejected instead of silently
+        turning the scaled column into NaN/inf values."""
+        df = pd.DataFrame({"val": [10.0, 20.0, 30.0]})
+        with pytest.raises(TransformationError, match="must be finite"):
+            scale_numeric(df, column="val", method="minmax", target_min=target_min, target_max=target_max)
+
+    def test_target_range_overflow_rejected(self):
+        """Finite bounds at opposite float extremes overflow the range width
+        to inf and corrupt the result the same way, so they are rejected."""
+        df = pd.DataFrame({"val": [10.0, 20.0, 30.0]})
+        with pytest.raises(TransformationError, match="too far apart"):
+            scale_numeric(df, column="val", method="minmax", target_min=-1e308, target_max=1e308)
+
+    def test_target_bounds_not_validated_for_other_methods(self):
+        """Only minmax reads the target bounds, so standard/robust/maxabs
+        ignore even non-finite ones."""
+        df = pd.DataFrame({"val": [10.0, 20.0, 30.0]})
+        for method in ["standard", "robust", "maxabs"]:
+            result = scale_numeric(df, column="val", method=method, target_min=float("-inf"), target_max=float("inf"))
+            assert result["val"].notna().all()
+
+    def test_overflowing_target_range_replay_reproduces_recorded_step(self):
+        """Bounds at opposite float extremes could be recorded before the
+        guard existed; replay must reproduce the saved (corrupted) result
+        instead of failing checkpoint restore."""
+        df = pd.DataFrame({"val": [10.0, 20.0, 30.0]})
+        details = {
+            "scale_numeric_params": {
+                "column": "val",
+                "method": "minmax",
+                "target_min": -1e308,
+                "target_max": 1e308,
+            }
+        }
+        replayed = apply_logged_transformation(df, OperationType.scaleNumeric, details, replay=True)
+        assert len(replayed) == 3
+
+        # Applying the same recorded step to new data keeps the guard on.
+        with pytest.raises(TransformationError, match="too far apart"):
+            apply_logged_transformation(df, OperationType.scaleNumeric, details)
+
+    def test_large_finite_target_bounds_still_work(self):
+        """Large but finite bounds with a finite range width scale normally."""
+        df = pd.DataFrame({"val": [10.0, 20.0, 30.0]})
+        result = scale_numeric(df, column="val", method="minmax", target_min=0.0, target_max=1e308)
+        assert result["val"].iloc[0] == 0.0
+        assert result["val"].iloc[2] == 1e308
+
     def test_whitespace_in_column_name_trimmed(self, sample_numeric_df):
         """Column name with leading or trailing whitespace is resolved cleanly."""
         result = scale_numeric(sample_numeric_df, column="  age  ", method="minmax")
@@ -468,7 +525,7 @@ class TestScaleNumericNanBounds:
         df = pd.DataFrame({"price": [10.0, 20.0, 30.0]})
         kwargs = {"target_min": 0.0, "target_max": 1.0}
         kwargs[bound] = float("nan")
-        with pytest.raises(TransformationError, match="must not be NaN"):
+        with pytest.raises(TransformationError, match="must be finite"):
             scale_numeric(df, "price", method="minmax", **kwargs)
 
     def test_scale_numeric_valid_bounds_still_work(self):

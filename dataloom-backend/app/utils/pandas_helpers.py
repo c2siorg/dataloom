@@ -77,6 +77,44 @@ def _scalarize_unhashable_columns(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _bytes_to_text(values: list[Any]) -> list[Any]:
+    """Convert one column's ``bytes`` cells to text, leaving other cells as-is.
+
+    A column whose bytes are all valid UTF-8 is text stored in a binary
+    column, so it decodes. Anything else (hashes, UUIDs, images) becomes its
+    Python bytes literal, e.g. ``b'\\xff\\x00'``: readable, lossless, and
+    what the nested-value pass above and the CSV writer already produce for
+    ``bytes``.
+    """
+    try:
+        return [v.decode("utf-8") if isinstance(v, bytes) else v for v in values]
+    except UnicodeDecodeError:
+        return [repr(v) if isinstance(v, bytes) else v for v in values]
+
+
+def _stringify_bytes_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Store ``bytes`` cell values as text.
+
+    Parquet binary columns (``binary``, ``large_binary``, ``fixed_size_binary``)
+    arrive as Python ``bytes``. A tabular tool has no cell editor for raw
+    bytes, and they break the same consumers nested values do: the response
+    encoder decodes them as UTF-8 and raises on anything else, and the ``.str``
+    accessor used by profiling and quality checks refuses them. Null cells
+    stay null.
+    """
+    bytes_columns = [
+        column
+        for column in df.select_dtypes(include=["object"]).columns
+        if any(isinstance(v, bytes) for v in df[column])
+    ]
+    if not bytes_columns:
+        return df
+    df = df.copy()
+    for column in bytes_columns:
+        df[column] = _bytes_to_text(df[column].tolist())
+    return df
+
+
 def _read_and_infer(path: Path) -> pd.DataFrame:
     """Parse a dataset file and infer its datetime columns.
 
@@ -92,7 +130,7 @@ def _read_and_infer(path: Path) -> pd.DataFrame:
     # data-path benchmarks regressed ~91% on ``test_read_csv_uncached``
     # when this ran unconditionally).
     if fmt.extension == ".parquet":
-        return _scalarize_unhashable_columns(df)
+        return _stringify_bytes_columns(_scalarize_unhashable_columns(df))
     return df
 
 
@@ -277,6 +315,11 @@ _DATE_LIKE_PATTERNS = (
 
 _AMBIGUOUS_NUMERIC_DATE = re.compile(r"(\d{1,2})([./-])(\d{1,2})\2\d{4}")
 
+# Index in _DATE_LIKE_PATTERNS of the DD-MM-YYYY / MM-DD-YYYY pattern. Every
+# value _AMBIGUOUS_NUMERIC_DATE matches also matches this pattern and no other,
+# so only values that matched it can tell day-first from month-first.
+_NUMERIC_DAY_MONTH_PATTERN = 1
+
 # Minimum share of a column's non-null values that must look like dates, and
 # must then parse, before the column is converted.
 _MIN_DATETIME_RATE = 0.8
@@ -321,6 +364,29 @@ def _infer_dayfirst(values: pd.Series) -> bool | None:
     return day_first
 
 
+def _date_like_pattern(value: str) -> int:
+    """Return the index of the first date pattern a string matches, or -1.
+
+    Bare years, numeric identifiers, short codes, and partial dates match no
+    pattern even when pandas could parse them.
+
+    Args:
+        value: String value to inspect.
+
+    Returns:
+        Index into ``_DATE_LIKE_PATTERNS``, or -1 if the value does not
+        resemble a complete date or datetime.
+    """
+    normalized = value.strip()
+
+    if normalized:
+        for index, pattern in enumerate(_DATE_LIKE_PATTERNS):
+            if pattern.fullmatch(normalized):
+                return index
+
+    return -1
+
+
 def _looks_like_datetime(value: str) -> bool:
     """Return whether a string has the structure of a complete date.
 
@@ -333,12 +399,46 @@ def _looks_like_datetime(value: str) -> bool:
     Returns:
         True if the value resembles a complete date or datetime.
     """
-    normalized = value.strip()
+    return _date_like_pattern(value) >= 0
 
-    if not normalized:
-        return False
 
-    return any(pattern.fullmatch(normalized) for pattern in _DATE_LIKE_PATTERNS)
+def _is_year_first_date(value) -> bool:
+    """Return whether a value is a year-first date such as ``2024-02-03``.
+
+    pandas applies ``dayfirst`` to these as well and reads ``2024-02-03`` as
+    2 March, but a date that starts with the year is always year-month-day.
+    """
+    return isinstance(value, str) and _DATE_LIKE_PATTERNS[0].fullmatch(value.strip()) is not None
+
+
+def _to_datetime_mixed(values: pd.Series, dayfirst: bool, **kwargs) -> pd.Series:
+    """Parse mixed-format date strings under one day/month convention.
+
+    ``dayfirst`` only decides between DD/MM and MM/DD. Year-first values are
+    parsed year-month-day even in a day-first column.
+
+    Args:
+        values: Stripped date strings.
+        dayfirst: Whether numeric DD/MM vs MM/DD dates are day-first.
+        **kwargs: Passed on to ``pd.to_datetime`` (e.g. ``utc=True``).
+
+    Returns:
+        The parsed Series, with unparseable values as NaT.
+
+    Raises:
+        ValueError: As ``pd.to_datetime``, e.g. for mixed UTC offsets without
+        ``utc=True``.
+    """
+    converted = pd.to_datetime(values, format="mixed", dayfirst=dayfirst, errors="coerce", **kwargs)
+
+    if dayfirst:
+        year_first = values.map(_is_year_first_date).astype(bool)
+        if year_first.any():
+            converted.loc[year_first] = pd.to_datetime(
+                values[year_first], format="mixed", dayfirst=False, errors="coerce", **kwargs
+            )
+
+    return converted
 
 
 def parse_datetime_column(series: pd.Series) -> pd.Series:
@@ -384,7 +484,7 @@ def parse_datetime_column(series: pd.Series) -> pd.Series:
     normalized = series.map(lambda value: value.strip() if isinstance(value, str) else value)
 
     try:
-        return pd.to_datetime(normalized, format="mixed", dayfirst=dayfirst, errors="coerce")
+        return _to_datetime_mixed(normalized, dayfirst)
     except ValueError:
         # Mixed UTC offsets ('Z' alongside '+02:00' rows) make pandas raise
         # instead of honoring errors="coerce".  Parse each value individually
@@ -394,7 +494,7 @@ def parse_datetime_column(series: pd.Series) -> pd.Series:
             if not isinstance(value, str) or not value.strip():
                 return pd.NaT
             try:
-                ts = pd.to_datetime(value.strip(), dayfirst=dayfirst)
+                ts = pd.to_datetime(value.strip(), dayfirst=dayfirst and not _is_year_first_date(value))
                 return ts.tz_localize(None) if ts.tzinfo is not None else ts
             except (ValueError, TypeError):
                 return pd.NaT
@@ -529,8 +629,11 @@ def _infer_datetime_columns(df: pd.DataFrame) -> pd.DataFrame:
         if _sample_rules_out_datetime(non_null):
             continue
 
-        string_mask = non_null.map(lambda value: isinstance(value, str))
-        string_values = non_null[string_mask]
+        if pd.api.types.is_object_dtype(non_null.dtype):
+            string_values = non_null[non_null.map(lambda value: isinstance(value, str))]
+        else:
+            # A string dtype holds only strings once nulls are dropped.
+            string_values = non_null
 
         if string_values.empty:
             continue
@@ -551,18 +654,20 @@ def _infer_datetime_columns(df: pd.DataFrame) -> pd.DataFrame:
         mostly_unique = sample_exceeds_distinct(normalized_values, _MOSTLY_UNIQUE_SAMPLE_DISTINCT)
         counts = None if mostly_unique else normalized_values.value_counts(sort=False)
         if counts is not None and len(counts) * 2 <= len(normalized_values):
-            distinct_values = counts.index.to_series()
-            looks_like_date = distinct_values.map(_looks_like_datetime).to_numpy()
-            date_like_rate = counts.to_numpy()[looks_like_date].sum() / len(normalized_values)
-            dayfirst_candidates = distinct_values
+            candidates = counts.index.to_series()
+            matched_pattern = candidates.map(_date_like_pattern).to_numpy()
+            date_like_rate = counts.to_numpy()[matched_pattern >= 0].sum() / len(normalized_values)
         else:
-            date_like_rate = normalized_values.map(_looks_like_datetime).mean()
-            dayfirst_candidates = normalized_values
+            candidates = normalized_values
+            matched_pattern = candidates.map(_date_like_pattern).to_numpy()
+            date_like_rate = (matched_pattern >= 0).mean()
 
         if date_like_rate < _MIN_DATETIME_RATE:
             continue
 
-        dayfirst = _infer_dayfirst(dayfirst_candidates)
+        # Only values in DD-MM-YYYY shape can show the convention, so an ISO
+        # column skips the scan. The result is the same as scanning every value.
+        dayfirst = _infer_dayfirst(candidates[matched_pattern == _NUMERIC_DAY_MONTH_PATTERN])
 
         if dayfirst is None:
             # Mixes DD/MM and MM/DD conventions across rows — too ambiguous
@@ -572,25 +677,14 @@ def _infer_datetime_columns(df: pd.DataFrame) -> pd.DataFrame:
         normalized_column = df[col].map(lambda value: value.strip() if isinstance(value, str) else value)
 
         try:
-            converted = pd.to_datetime(
-                normalized_column,
-                format="mixed",
-                dayfirst=dayfirst,
-                errors="coerce",
-            )
+            converted = _to_datetime_mixed(normalized_column, dayfirst)
         except ValueError:
             # Mixed UTC offsets ('Z' alongside '+02:00' rows) make pandas
             # raise instead of honoring errors="coerce". Normalize to UTC
             # so the column still parses instead of taking the whole read
             # path down (read_table_safe has no other error boundary here).
             try:
-                converted = pd.to_datetime(
-                    normalized_column,
-                    format="mixed",
-                    dayfirst=dayfirst,
-                    errors="coerce",
-                    utc=True,
-                )
+                converted = _to_datetime_mixed(normalized_column, dayfirst, utc=True)
             except ValueError:
                 # Datetime inference is best effort. A column that still cannot
                 # be parsed must remain unchanged rather than making the entire

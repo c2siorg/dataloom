@@ -989,6 +989,88 @@ def test_transform_fill_mean_on_timedelta_column_returns_400(client, tmp_path):
     assert [row[0] for row in rows] == ["P2D", None, "P3D"]
 
 
+def test_transform_fill_custom_non_duration_on_timedelta_column_returns_400(client, tmp_path):
+    """fillEmpty custom with a non-duration value on a timedelta column
+    must not silently rewrite the column as object dtype: a Parquet
+    duration column with one empty cell, filled with 'abc', came back
+    HTTP 200 with the column flipped to a mix of Timedelta and plain
+    strings. A real duration ('2 days') still fills, and the refused
+    fill leaves the project untouched."""
+    import io
+
+    import pandas as pd
+
+    buf = io.BytesIO()
+    pd.DataFrame({"dur": pd.to_timedelta(["2 days", None, "3 days"]), "v": [1, 2, 3]}).to_parquet(buf, index=False)
+    buf.seek(0)
+    upload = client.post(
+        "/projects/upload",
+        files={"file": ("spans.parquet", buf, "application/octet-stream")},
+        data={"projectName": "Spans", "projectDescription": "fixture"},
+    )
+    assert upload.status_code == 200, upload.text
+    pid = upload.json()["project_id"]
+    response = client.post(
+        f"/projects/{pid}/transform",
+        json={
+            "operation_type": "fillEmpty",
+            "fill_empty_params": {"index": 0, "strategy": "custom", "fill_value": "abc"},
+        },
+    )
+    assert response.status_code == 400, response.text
+    assert "duration" in response.json()["detail"]
+    # A real duration still fills, and the refused fill left the project untouched.
+    response = client.post(
+        f"/projects/{pid}/transform",
+        json={
+            "operation_type": "fillEmpty",
+            "fill_empty_params": {"index": 0, "strategy": "custom", "fill_value": "2 days"},
+        },
+    )
+    assert response.status_code == 200, response.text
+    after = client.get(f"/projects/get/{pid}")
+    assert after.status_code == 200, after.text
+    rows = after.json()["rows"]
+    assert [row[0] for row in rows] == ["P2D", "P2D", "P3D"]
+
+
+def test_transform_text_transform_on_timedelta_column_returns_400(client, tmp_path):
+    """textTransform on a timedelta column must not silently rewrite the
+    durations as strings: a Parquet duration column, run through
+    alphanumeric_only, came back HTTP 200 with '1 days' as '1 days
+    000000' and the column flipped to object dtype. The bool, numeric
+    and datetime guards already reject non-text columns; timedelta was
+    the hole. The refused transform leaves the project untouched."""
+    import io
+
+    import pandas as pd
+
+    buf = io.BytesIO()
+    pd.DataFrame({"dur": pd.to_timedelta(["1 days", "2 days 03:00:00"]), "v": [1, 2]}).to_parquet(buf, index=False)
+    buf.seek(0)
+    upload = client.post(
+        "/projects/upload",
+        files={"file": ("spans.parquet", buf, "application/octet-stream")},
+        data={"projectName": "Spans", "projectDescription": "fixture"},
+    )
+    assert upload.status_code == 200, upload.text
+    pid = upload.json()["project_id"]
+    for mode in ("alphanumeric_only", "capitalize"):
+        response = client.post(
+            f"/projects/{pid}/transform",
+            json={
+                "operation_type": "textTransform",
+                "text_transform_params": {"column": "dur", "mode": mode},
+            },
+        )
+        assert response.status_code == 400, response.text
+        assert "not a text column" in response.json()["detail"]
+    after = client.get(f"/projects/get/{pid}")
+    assert after.status_code == 200, after.text
+    rows = after.json()["rows"]
+    assert [row[0] for row in rows] == ["P1D", "P2DT3H"]
+
+
 def test_transform_fill_custom_text_on_numeric_column_returns_400(client, tmp_path):
     """fillEmpty custom with a text value on a numeric column must not
     silently rewrite the column as object dtype: a CSV score column with one
@@ -1234,3 +1316,214 @@ def test_transform_pivot_rejects_sum_on_text_column(client, project_id):
 
     assert response.status_code == 400, response.text
     assert "Cannot sum text column" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("condition", ["is_empty", "is_not_empty"])
+def test_transform_filter_empty_checks_accept_omitted_value(client, tmp_path, condition):
+    path = tmp_path / "with_blanks.csv"
+    path.write_text("name,city\nAlice,Paris\nBob,\nCharlie,Rome\n", encoding="utf-8")
+    with open(path, "rb") as f:
+        upload = client.post(
+            "/projects/upload",
+            files={"file": ("with_blanks.csv", f, "text/csv")},
+            data={"projectName": "Blanks", "projectDescription": "fixture"},
+        )
+    assert upload.status_code == 200, upload.text
+    pid = upload.json()["project_id"]
+
+    response = client.post(
+        f"/projects/{pid}/transform",
+        params={"preview": "true"},
+        json={
+            "operation_type": "filter",
+            "parameters": {"column": "city", "condition": condition},
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    names = [row[0] for row in response.json()["rows"]]
+    assert names == (["Bob"] if condition == "is_empty" else ["Alice", "Charlie"])
+
+
+@pytest.mark.parametrize("condition", ["starts_with", "ends_with", "not_contains", "contains", "=", "!="])
+def test_transform_filter_omitted_value_returns_422(client, project_id, condition):
+    omitted = client.post(
+        f"/projects/{project_id}/transform",
+        json={
+            "operation_type": "filter",
+            "parameters": {"column": "name", "condition": condition},
+        },
+    )
+    assert omitted.status_code == 422, omitted.text
+
+
+@pytest.mark.parametrize("condition", ["starts_with", "ends_with", "not_contains", "contains", ">", "<", ">=", "<="])
+def test_transform_filter_blank_value_rejected_for_non_equality_conditions(client, project_id, condition):
+    blank = client.post(
+        f"/projects/{project_id}/transform",
+        json={
+            "operation_type": "filter",
+            "parameters": {"column": "name", "condition": condition, "value": ""},
+        },
+    )
+    assert blank.status_code == 422, blank.text
+
+
+def test_transform_filter_explicit_empty_string_distinguished_from_null(client, tmp_path):
+    path = tmp_path / "empty_vs_null.json"
+    path.write_text(
+        '[{"id": 1, "note": ""}, {"id": 2, "note": null}, {"id": 3, "note": "hello"}]',
+        encoding="utf-8",
+    )
+    with open(path, "rb") as f:
+        upload = client.post(
+            "/projects/upload",
+            files={"file": ("empty_vs_null.json", f, "application/json")},
+            data={"projectName": "EmptyVsNull", "projectDescription": "fixture"},
+        )
+    assert upload.status_code == 200, upload.text
+    pid = upload.json()["project_id"]
+
+    eq_empty = client.post(
+        f"/projects/{pid}/transform",
+        params={"preview": "true"},
+        json={"operation_type": "filter", "parameters": {"column": "note", "condition": "=", "value": ""}},
+    )
+    assert eq_empty.status_code == 200, eq_empty.text
+    assert [row[0] for row in eq_empty.json()["rows"]] == [1]
+
+    ne_empty = client.post(
+        f"/projects/{pid}/transform",
+        params={"preview": "true"},
+        json={"operation_type": "filter", "parameters": {"column": "note", "condition": "!=", "value": ""}},
+    )
+    assert ne_empty.status_code == 200, ne_empty.text
+    assert [row[0] for row in ne_empty.json()["rows"]] == [2, 3]
+
+    is_empty = client.post(
+        f"/projects/{pid}/transform",
+        params={"preview": "true"},
+        json={"operation_type": "filter", "parameters": {"column": "note", "condition": "is_empty"}},
+    )
+    assert is_empty.status_code == 200, is_empty.text
+    assert [row[0] for row in is_empty.json()["rows"]] == [2]
+
+    is_not_empty = client.post(
+        f"/projects/{pid}/transform",
+        params={"preview": "true"},
+        json={"operation_type": "filter", "parameters": {"column": "note", "condition": "is_not_empty"}},
+    )
+    assert is_not_empty.status_code == 200, is_not_empty.text
+    assert [row[0] for row in is_not_empty.json()["rows"]] == [1, 3]
+
+
+def test_transform_expanded_filter_undo_redo_revert_and_pipeline_replay(client, tmp_path):
+    csv_text = (
+        "id,sku,email,city\n"
+        "1,INV-100,alice@example.com,Paris\n"
+        "2,INV-200,bob@test.org,London\n"
+        "3,ORD-300,carol@example.com,\n"
+        "4,inv-400,dan@example.com,\n"
+    )
+    src_csv = tmp_path / "orders.csv"
+    src_csv.write_text(csv_text, encoding="utf-8")
+
+    def _upload_orders(name: str) -> str:
+        with open(src_csv, "rb") as f:
+            resp = client.post(
+                "/projects/upload",
+                files={"file": ("orders.csv", f, "text/csv")},
+                data={"projectName": name, "projectDescription": "fixture"},
+            )
+        assert resp.status_code == 200, resp.text
+        return resp.json()["project_id"]
+
+    pid = _upload_orders("Orders Primary")
+    target_pid = _upload_orders("Orders Target")
+
+    # Step 1: starts_with "INV-" -> keeps ids 1, 2, 4
+    step1 = {
+        "operation_type": "filter",
+        "parameters": {"column": "sku", "condition": "starts_with", "value": "INV-"},
+    }
+    preview_resp = client.post(f"/projects/{pid}/transform", params={"preview": "true"}, json=step1)
+    assert preview_resp.status_code == 200, preview_resp.text
+    assert [r[0] for r in preview_resp.json()["rows"]] == [1, 2, 4]
+
+    commit1 = client.post(f"/projects/{pid}/transform", json=step1)
+    assert commit1.status_code == 200, commit1.text
+    assert [r[0] for r in client.get(f"/projects/get/{pid}").json()["rows"]] == [1, 2, 4]
+
+    # Undo and Redo of new operator
+    assert client.post(f"/projects/{pid}/undo").status_code == 200
+    assert [r[0] for r in client.get(f"/projects/get/{pid}").json()["rows"]] == [1, 2, 3, 4]
+    assert client.post(f"/projects/{pid}/redo").status_code == 200
+    assert [r[0] for r in client.get(f"/projects/get/{pid}").json()["rows"]] == [1, 2, 4]
+
+    # Save checkpoint A after step 1
+    assert client.post(f"/projects/{pid}/save", params={"commit_message": "checkpoint-a"}).status_code == 200
+    checkpoints = client.get(f"/logs/checkpoints/{pid}").json()
+    checkpoint_a_id = checkpoints[0]["id"]
+
+    # Step 2: not_contains "@test." -> keeps ids 1, 4
+    step2 = {
+        "operation_type": "filter",
+        "parameters": {"column": "email", "condition": "not_contains", "value": "@test."},
+    }
+    assert client.post(f"/projects/{pid}/transform", json=step2).status_code == 200
+    assert [r[0] for r in client.get(f"/projects/get/{pid}").json()["rows"]] == [1, 4]
+
+    # Step 3: is_empty on city -> keeps id 4
+    step3 = {
+        "operation_type": "filter",
+        "parameters": {"column": "city", "condition": "is_empty", "value": ""},
+    }
+    assert client.post(f"/projects/{pid}/transform", json=step3).status_code == 200
+    assert [r[0] for r in client.get(f"/projects/get/{pid}").json()["rows"]] == [4]
+
+    # Save pipeline from the 3 logged filter steps and replay on target_pid
+    logs = sorted(client.get(f"/logs/{pid}").json(), key=lambda entry: entry["id"])
+    steps = [{"action_type": entry["action_type"], "action_details": entry["action_details"]} for entry in logs]
+    pipe_resp = client.post("/pipelines", json={"name": "Filter Trio", "project_id": pid, "steps": steps})
+    assert pipe_resp.status_code in (200, 201), pipe_resp.text
+    pipeline_id = pipe_resp.json()["id"]
+
+    apply_resp = client.post(f"/pipelines/{pipeline_id}/apply", json={"project_id": target_pid})
+    assert apply_resp.status_code == 200, apply_resp.text
+    assert [r[0] for r in client.get(f"/projects/get/{target_pid}").json()["rows"]] == [4]
+
+    # Revert primary project to checkpoint A (replays starts_with from original upload) -> ids 1, 2, 4
+    revert_resp = client.post(f"/projects/{pid}/revert", params={"checkpoint_id": checkpoint_a_id})
+    assert revert_resp.status_code == 200, revert_resp.text
+    assert [r[0] for r in client.get(f"/projects/get/{pid}").json()["rows"]] == [1, 2, 4]
+
+
+def test_transform_melt_rejects_empty_value_vars(client, project_id):
+    response = client.post(
+        f"/projects/{project_id}/transform",
+        json={
+            "operation_type": "melt",
+            "melt_params": {"id_vars": ["name"], "value_vars": []},
+        },
+    )
+
+    assert response.status_code == 400, response.text
+    assert "value_vars must not be empty" in response.json()["detail"]
+
+    # The project still loads with its rows intact after the rejection.
+    get_response = client.get(f"/projects/get/{project_id}")
+    assert get_response.status_code == 200, get_response.text
+    assert len(get_response.json()["rows"]) == 4
+
+
+@pytest.mark.parametrize("bound, value", [("target_max", "NaN"), ("target_min", "-Infinity")])
+def test_scale_numeric_rejects_nonfinite_unused_bounds_before_commit(client, project_id, bound, value):
+    response = client.post(
+        f"/projects/{project_id}/transform",
+        json={
+            "operation_type": "scaleNumeric",
+            "scale_numeric_params": {"column": "age", "method": "standard", bound: value},
+        },
+    )
+    assert response.status_code == 422, response.text
+    assert bound in response.text
