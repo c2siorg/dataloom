@@ -170,6 +170,55 @@ def _scalarize(value):
     return value
 
 
+def _flatten_record(item: object) -> dict:
+    """Flatten one JSON record into ``column -> cell``, one level of nesting deep.
+
+    Raises:
+        ValueError: If the record is not an object or nests more than one level.
+    """
+    if not isinstance(item, dict):
+        raise ValueError("Each JSON record must be an object.")
+    flat: dict = {}
+    for key, value in item.items():
+        if isinstance(value, dict):
+            for subkey, subvalue in value.items():
+                if isinstance(subvalue, dict):
+                    raise ValueError(
+                        f"Nested object too deep at '{key}.{subkey}'; only one level of nesting is supported."
+                    )
+                flat[f"{key}.{subkey}"] = _scalarize(subvalue)
+        else:
+            flat[key] = _scalarize(value)
+    return flat
+
+
+def json_table_shape(path: Path) -> tuple[int, int] | None:
+    """The ``(rows, columns)`` a JSON file reads as, without building the frame.
+
+    The reader unions every record's keys into one rectangular frame, so the
+    column count is the number of distinct flattened keys, not the widest
+    record. Returns None for a file the reader would reject, leaving that
+    error to it.
+    """
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if isinstance(data, dict):
+        data = [data]
+    if not isinstance(data, list):
+        return None
+
+    columns: set[str] = set()
+    for item in data:
+        try:
+            columns.update(_flatten_record(item))
+        except ValueError:
+            return None
+    return len(data), len(columns)
+
+
 def _read_json(path: Path) -> pd.DataFrame:
     """Read a JSON file into a DataFrame, flattening at most one level.
 
@@ -188,22 +237,7 @@ def _read_json(path: Path) -> pd.DataFrame:
     if not isinstance(data, list):
         raise ValueError("JSON must be an object or an array of objects.")
 
-    records: list[dict] = []
-    for item in data:
-        if not isinstance(item, dict):
-            raise ValueError("Each JSON record must be an object.")
-        flat: dict = {}
-        for key, value in item.items():
-            if isinstance(value, dict):
-                for subkey, subvalue in value.items():
-                    if isinstance(subvalue, dict):
-                        raise ValueError(
-                            f"Nested object too deep at '{key}.{subkey}'; only one level of nesting is supported."
-                        )
-                    flat[f"{key}.{subkey}"] = _scalarize(subvalue)
-            else:
-                flat[key] = _scalarize(value)
-        records.append(flat)
+    records = [_flatten_record(item) for item in data]
 
     df = pd.DataFrame(records)
     if df.columns.empty:
