@@ -124,8 +124,9 @@ def _snapshot_dir(project_id: str) -> Path:
 
 
 def _snapshot_files(project_id: str) -> list[Path]:
+    """Undo snapshots only; checkpoint snapshots live in a ``checkpoints/`` subdirectory."""
     snapshot_dir = _snapshot_dir(project_id)
-    return sorted(snapshot_dir.iterdir()) if snapshot_dir.is_dir() else []
+    return sorted(path for path in snapshot_dir.iterdir() if path.is_file()) if snapshot_dir.is_dir() else []
 
 
 def _steps(db, project_id: str) -> list[models.UndoStep]:

@@ -244,7 +244,13 @@ class TestRevertIsLoggedAsARow:
 
         revert_row = _logs(client, project_id)[-1]
         assert revert_row["action_type"] == replay_service.REVERT_ACTION_TYPE
-        assert revert_row["action_details"] == {"checkpoint_id": checkpoint_a, "log_position": 1}
+        details = revert_row["action_details"]
+        assert {key: details[key] for key in ("checkpoint_id", "log_position")} == {
+            "checkpoint_id": checkpoint_a,
+            "log_position": 1,
+        }
+        # Restored from the checkpoint's snapshot, so the row records what it wrote.
+        assert len(details["state_digest"]) == 64
 
     def test_the_earlier_rows_stay_in_the_log(self, client):
         project_id = _upload(client)
