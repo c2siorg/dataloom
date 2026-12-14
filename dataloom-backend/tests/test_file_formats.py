@@ -312,6 +312,43 @@ class TestJson:
         assert df.iloc[0]["city"] == "München"
         assert df.iloc[0]["note"] == "café"
 
+    def test_datetime_columns_round_trip_as_iso_strings_instead_of_epoch(self, tmp_path):
+        df = pd.DataFrame(
+            {
+                "created_at": pd.to_datetime(["2024-01-01", "2024-02-01 12:30:00", None], format="mixed"),
+                "ts": pd.to_datetime(["2024-01-01T10:00:00Z", "2024-02-01T15:00:00Z", None], utc=True),
+            }
+        )
+        path = tmp_path / "dates.json"
+
+        save_table_safe(df, path)
+        records = json.loads(path.read_text(encoding="utf-8"))
+        assert isinstance(records[0]["created_at"], str)
+        assert records[0]["created_at"].startswith("2024-01-01")
+        assert records[2]["created_at"] is None
+        assert isinstance(records[0]["ts"], str)
+        assert records[0]["ts"].startswith("2024-01-01T10:00:00")
+        assert records[2]["ts"] is None
+
+        reloaded = read_table_safe(path)
+        assert pd.api.types.is_datetime64_any_dtype(reloaded["created_at"])
+        assert pd.api.types.is_datetime64_any_dtype(reloaded["ts"])
+        assert reloaded["created_at"].iloc[0] == pd.Timestamp("2024-01-01")
+        assert reloaded["created_at"].iloc[1] == pd.Timestamp("2024-02-01 12:30:00")
+        assert pd.isna(reloaded["created_at"].iloc[2])
+        assert pd.isna(reloaded["ts"].iloc[2])
+
+    def test_timedelta_column_serializes_as_iso_duration_instead_of_epoch(self, tmp_path):
+        df = pd.DataFrame({"dur": pd.to_timedelta(["1 days", "2 days", None])})
+        path = tmp_path / "durations.json"
+
+        save_table_safe(df, path)
+        records = json.loads(path.read_text(encoding="utf-8"))
+        assert isinstance(records[0]["dur"], str)
+        assert records[0]["dur"].startswith("P")
+        assert records[1]["dur"].startswith("P")
+        assert records[2]["dur"] is None
+
 
 class TestHelperErrors:
     def test_missing_file_is_404(self, tmp_path):
