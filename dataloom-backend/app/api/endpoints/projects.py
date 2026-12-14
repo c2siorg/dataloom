@@ -422,6 +422,8 @@ def delete_project_endpoint(
     project_id = project.project_id
     ensure_no_active_exclusive_job(db, project_id)
     with project_write_lock(project_id):
+        # An exclusive job may have been queued while deletion waited for the lock.
+        ensure_no_active_exclusive_job(db, project_id)
         project_name = project.name
         file_path = project.file_path
         # Snapshot inventory paths before the rows are deleted with the project.

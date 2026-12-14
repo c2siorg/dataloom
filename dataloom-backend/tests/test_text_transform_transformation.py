@@ -145,10 +145,12 @@ class TestGuardrailsAndEdgeCases:
         mirroring the datetime branch.
         """
         df = pd.DataFrame({"dur": pd.to_timedelta(["1 days", "2 days 03:00:00"])})
+        original = df.copy()
         with pytest.raises(TransformationError, match="not a text column"):
             text_transform(df, column="dur", mode="alphanumeric_only")
         with pytest.raises(TransformationError, match="not a text column"):
             text_transform(df, column="dur", mode="capitalize")
+        pd.testing.assert_frame_equal(df, original)
         # An all-NaT column is rejected too, mirroring the datetime branch
         # (only the numeric branch carves out all-null columns).
         all_null = pd.DataFrame({"dur": pd.to_timedelta([None, None])})

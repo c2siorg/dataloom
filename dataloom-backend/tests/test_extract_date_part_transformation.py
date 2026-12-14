@@ -10,6 +10,7 @@ import io
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from app.schemas import (
     DateComponent,
@@ -126,6 +127,10 @@ class TestGuardrailsAndEdgeCases:
         result = extract_date_part(df, column="dt", component="year")
         assert str(result["dt_year"].dtype) == "Int64"
 
+    def test_blank_output_column_rejected(self, sample_dates_df: pd.DataFrame):
+        with pytest.raises(TransformationError, match="output_column must not be empty"):
+            extract_date_part(sample_dates_df, column="timestamp", component="year", output_column="   ")
+
     def test_output_column_collision_rejected(self, sample_dates_df: pd.DataFrame):
         """Verify output_column collision raises TransformationError."""
         with pytest.raises(TransformationError, match="already exists"):
@@ -183,6 +188,8 @@ class TestGuardrailsAndEdgeCases:
         params = ExtractDatePartParams(column="timestamp", component=DateComponent.quarter)
         assert params.column == "timestamp"
         assert params.component == DateComponent.quarter
+        with pytest.raises(ValidationError, match="component"):
+            ExtractDatePartParams(column="timestamp", component="century")
 
 
 class TestPipelineAndHttpLifecycle:
@@ -213,7 +220,10 @@ class TestPipelineAndHttpLifecycle:
         assert "column: created_at" in summary
         assert "component: month" in summary
 
-    def test_http_transform_endpoint_preview_and_commit(self, client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    @pytest.mark.parametrize(("output_column", "expected"), [(None, "order_date_year"), ("order_year", "order_year")])
+    def test_http_transform_endpoint_preview_and_commit(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, output_column, expected
+    ):
         """Verify full HTTP lifecycle: preview mode, commit persistence, undo, and redo."""
         monkeypatch.setattr("os.fsync", lambda fd: None)
         csv_content = "id,order_date\n1,2026-04-10\n2,2025-12-25\n"
@@ -228,9 +238,11 @@ class TestPipelineAndHttpLifecycle:
             "extract_date_part_params": {
                 "column": "order_date",
                 "component": "year",
-                "output_column": "order_year",
             },
         }
+
+        if output_column is not None:
+            transform_payload["extract_date_part_params"]["output_column"] = output_column
 
         # Step 1: Preview mode (uncommitted)
         preview_resp = client.post(
@@ -239,28 +251,28 @@ class TestPipelineAndHttpLifecycle:
             json=transform_payload,
         )
         assert preview_resp.status_code == 200
-        yr_idx = preview_resp.json()["columns"].index("order_year")
+        yr_idx = preview_resp.json()["columns"].index(expected)
         assert preview_resp.json()["rows"][0][yr_idx] == 2026
         assert preview_resp.json()["rows"][1][yr_idx] == 2025
 
         # Step 2: Verify project remains uncommitted
         get_uncommitted = client.get(f"/projects/get/{project_id}")
-        assert "order_year" not in get_uncommitted.json()["columns"]
+        assert expected not in get_uncommitted.json()["columns"]
 
         # Step 3: Commit transformation
         commit_resp = client.post(f"/projects/{project_id}/transform", json=transform_payload)
         assert commit_resp.status_code == 200
         get_committed = client.get(f"/projects/get/{project_id}")
-        assert "order_year" in get_committed.json()["columns"]
+        assert expected in get_committed.json()["columns"]
 
         # Step 4: Undo transformation
         undo_resp = client.post(f"/projects/{project_id}/undo")
         assert undo_resp.status_code == 200
         get_undone = client.get(f"/projects/get/{project_id}")
-        assert "order_year" not in get_undone.json()["columns"]
+        assert expected not in get_undone.json()["columns"]
 
         # Step 5: Redo transformation
         redo_resp = client.post(f"/projects/{project_id}/redo")
         assert redo_resp.status_code == 200
         get_redone = client.get(f"/projects/get/{project_id}")
-        assert "order_year" in get_redone.json()["columns"]
+        assert expected in get_redone.json()["columns"]

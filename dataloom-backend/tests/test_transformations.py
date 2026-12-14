@@ -254,7 +254,9 @@ class TestFilter:
         result = apply_filter(df, "file", "ends_with", ".pdf")
         assert result["file"].tolist() == ["report.pdf", "INVOICE.PDF"]
         # NaN must never match as the literal string "nan"
-        assert apply_filter(df, "file", "ends_with", "n").empty
+        empty = apply_filter(df, "file", "ends_with", "n")
+        assert empty.empty
+        assert list(empty.columns) == ["file"]
 
     def test_filter_ends_with_numeric_and_literal_metacharacters(self):
         num_df = pd.DataFrame({"code": [1234, 5634, 5678]})
@@ -456,6 +458,7 @@ class TestApplyLoggedTransformationFilterSort:
             ("starts_with", {"column": "name", "condition": "starts_with", "value": "al"}),
             ("ends_with", {"column": "city", "condition": "ends_with", "value": "go"}),
             ("is_empty", {"column": "city", "condition": "is_empty"}),
+            ("is_not_empty", {"column": "city", "condition": "is_not_empty"}),
             ("is_not_empty", {"column": "city", "condition": "is_not_empty", "value": ""}),
         ],
     )

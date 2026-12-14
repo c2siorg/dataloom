@@ -248,6 +248,38 @@ class TestSplitAndConcatHttpLifecycle:
         redone = client.get(f"/projects/get/{project_id}").json()
         assert redone["columns"] == ["id", "last_name", "first_name", "city"]
 
+    def test_split_keeps_source_across_preview_commit_undo_and_redo(self, client: TestClient):
+        upload = client.post(
+            "/projects/upload",
+            data={"projectName": "Keep source", "projectDescription": "Split column test"},
+            files={"file": ("names.csv", b'full,id\n"Lovelace, Ada",1\n', "text/csv")},
+        )
+        assert upload.status_code == 200
+        pid = upload.json()["project_id"]
+        payload = {
+            "operation_type": "splitCol",
+            "split_col_params": {
+                "column": "full",
+                "delimiter": ", ",
+                "new_columns": ["last", "first"],
+                "drop_source": False,
+            },
+        }
+        expected = ["full", "last", "first", "id"]
+        preview = client.post(f"/projects/{pid}/transform", params={"preview": "true"}, json=payload)
+        assert preview.status_code == 200
+        assert preview.json()["columns"] == expected
+        committed = client.post(f"/projects/{pid}/transform", json=payload)
+        assert committed.status_code == 200
+        assert committed.json()["columns"] == expected
+        undone = client.post(f"/projects/{pid}/undo")
+        assert undone.status_code == 200
+        assert undone.json()["columns"] == ["full", "id"]
+        redone = client.post(f"/projects/{pid}/redo")
+        assert redone.status_code == 200
+        assert redone.json()["columns"] == expected
+        assert redone.json()["rows"] == [["Lovelace, Ada", "Lovelace", "Ada", 1]]
+
     def test_concat_cols_http_preview_commit_undo_redo_with_csv_float_ids(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ):
