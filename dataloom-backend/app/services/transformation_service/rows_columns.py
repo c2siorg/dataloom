@@ -17,7 +17,28 @@ from app.utils.security import QUERY_PARSE_ERROR_DETAIL, prepare_query_expressio
 logger = get_logger(__name__)
 
 
-def apply_filter(df: pd.DataFrame, column: str, condition: str, value: str = "") -> pd.DataFrame:
+def _match_text(col: pd.Series, *, as_displayed: bool) -> pd.Series:
+    """Text form of a column for the text-match filter conditions.
+
+    A whole-number column with a missing value is stored as float, so a plain
+    ``astype(str)`` turns 15 into "15.0". With ``as_displayed`` the trailing
+    ".0" is dropped so the text matches what the table shows.
+    """
+    text = col.astype(str)
+    if as_displayed and pd.api.types.is_float_dtype(col):
+        text = text.str.replace(r"\.0$", "", regex=True)
+    return text
+
+
+def apply_filter(
+    df: pd.DataFrame,
+    column: str,
+    condition: str,
+    value: str = "",
+    numeric_text: str | None = "display",
+    *,
+    validate_new_input: bool = True,
+) -> pd.DataFrame:
     """Filter DataFrame rows by a column condition.
 
     Automatically casts value to float for numeric columns.
@@ -30,6 +51,13 @@ def apply_filter(df: pd.DataFrame, column: str, condition: str, value: str = "")
             'not_contains', 'starts_with', 'ends_with', 'is_empty', 'is_not_empty'.
         value: The comparison value (as string, cast if needed; unused for
             'is_empty' and 'is_not_empty').
+        numeric_text: How the text-match conditions ('contains',
+            'not_contains', 'starts_with', 'ends_with') read a float column.
+            "display" matches a whole number as it is shown (15, not "15.0").
+            A step logged before this existed has no value here.
+        validate_new_input: ``False`` when replaying a project's own recorded
+            history. A recorded step without ``numeric_text`` then keeps the
+            old "15.0" text form, so saved histories restore as recorded.
 
     Returns:
         Filtered DataFrame.
@@ -81,6 +109,11 @@ def apply_filter(df: pd.DataFrame, column: str, condition: str, value: str = "")
         except (ValueError, TypeError, OverflowError):
             raise TransformationError(f"Invalid timedelta value: {value}") from None
 
+    as_displayed = validate_new_input or numeric_text == "display"
+
+    def text(col: pd.Series) -> pd.Series:
+        return _match_text(col, as_displayed=as_displayed)
+
     ops = {
         "=": lambda col, val: (
             df[col.notna() & (col.astype(str).str.lower() == val.lower())]
@@ -96,16 +129,12 @@ def apply_filter(df: pd.DataFrame, column: str, condition: str, value: str = "")
         "<": lambda col, val: df[col < val],
         ">=": lambda col, val: df[col >= val],
         "<=": lambda col, val: df[col <= val],
-        "contains": lambda col, val: df[
-            col.notna() & col.astype(str).str.contains(val, na=False, case=False, regex=False)
-        ],
+        "contains": lambda col, val: df[col.notna() & text(col).str.contains(val, na=False, case=False, regex=False)],
         "not_contains": lambda col, val: df[
-            col.isna() | ~col.astype(str).str.contains(val, na=False, case=False, regex=False)
+            col.isna() | ~text(col).str.contains(val, na=False, case=False, regex=False)
         ],
-        "starts_with": lambda col, val: df[
-            col.notna() & col.astype(str).str.lower().str.startswith(val.lower(), na=False)
-        ],
-        "ends_with": lambda col, val: df[col.notna() & col.astype(str).str.lower().str.endswith(val.lower(), na=False)],
+        "starts_with": lambda col, val: df[col.notna() & text(col).str.lower().str.startswith(val.lower(), na=False)],
+        "ends_with": lambda col, val: df[col.notna() & text(col).str.lower().str.endswith(val.lower(), na=False)],
         "is_empty": lambda col, _val: df[col.isna()],
         "is_not_empty": lambda col, _val: df[col.notna()],
     }
