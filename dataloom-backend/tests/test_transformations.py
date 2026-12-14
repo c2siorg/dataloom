@@ -27,6 +27,7 @@ from app.services.transformation_service import (
     pivot_table,
     rename_column,
     split_column,
+    stamp_action_details,
     standardize_case,
     standardize_dates,
     string_replace,
@@ -317,6 +318,33 @@ class TestFilter:
         assert apply_filter(df, "note", "is_empty")["id"].tolist() == [2, 3]
         assert apply_filter(df, "note", "is_not_empty")["id"].tolist() == [1, 4]
 
+    def test_filter_nullable_int64_with_na_handles_all_comparisons(self):
+        df = pd.DataFrame({"qty": pd.Series([1, pd.NA, 3, 5], dtype="Int64"), "name": ["a", "b", "c", "d"]})
+        assert apply_filter(df, "qty", "=", "3")["name"].tolist() == ["c"]
+        assert apply_filter(df, "qty", "!=", "3")["name"].tolist() == ["a", "b", "d"]
+        assert apply_filter(df, "qty", ">", "2")["name"].tolist() == ["c", "d"]
+        assert apply_filter(df, "qty", "<", "3")["name"].tolist() == ["a"]
+        assert apply_filter(df, "qty", ">=", "3")["name"].tolist() == ["c", "d"]
+        assert apply_filter(df, "qty", "<=", "3")["name"].tolist() == ["a", "c"]
+
+    def test_filter_nullable_boolean_with_na_handles_comparisons(self):
+        df = pd.DataFrame({"flag": pd.Series([True, pd.NA, False], dtype="boolean"), "name": ["a", "b", "c"]})
+        assert apply_filter(df, "flag", "=", "true")["name"].tolist() == ["a"]
+        assert apply_filter(df, "flag", "=", "false")["name"].tolist() == ["c"]
+        assert apply_filter(df, "flag", "!=", "true")["name"].tolist() == ["b", "c"]
+        assert apply_filter(df, "flag", ">", "false")["name"].tolist() == ["a"]
+        assert apply_filter(df, "flag", "<", "true")["name"].tolist() == ["c"]
+        assert apply_filter(df, "flag", ">=", "true")["name"].tolist() == ["a"]
+        assert apply_filter(df, "flag", "<=", "false")["name"].tolist() == ["c"]
+
+    def test_filter_after_cast_to_integer_and_boolean_with_missing_values(self):
+        df = pd.DataFrame({"qty": ["1", None, "3"], "flag": ["true", "", "false"], "name": ["a", "b", "c"]})
+        casted = cast_data_type(cast_data_type(df, "qty", "integer"), "flag", "boolean")
+        assert apply_filter(casted, "qty", "=", "1")["name"].tolist() == ["a"]
+        assert apply_filter(casted, "qty", "!=", "1")["name"].tolist() == ["b", "c"]
+        assert apply_filter(casted, "flag", "=", "false")["name"].tolist() == ["c"]
+        assert apply_filter(casted, "flag", "!=", "false")["name"].tolist() == ["a", "b"]
+
 
 class TestSort:
     def test_sort_ascending(self, sample_df):
@@ -475,6 +503,77 @@ class TestApplyLoggedTransformationFilterSort:
         replayed = apply_logged_transformation(sample_df, "sort", details)
         direct = apply_sort(sample_df, "age", False)
         pd.testing.assert_frame_equal(replayed, direct)
+
+    def test_filter_neq_replay_preserves_historical_and_new_null_semantics(self):
+        df = pd.DataFrame({"qty": ["1", None, "3"], "row": ["a", "b", "c"]})
+        cast_details = {"cast_data_type_params": {"column": "qty", "target_type": "integer"}}
+        casted = apply_logged_transformation(df, "castDataType", cast_details, replay=True)
+
+        historical_details = {"parameters": {"column": "qty", "condition": "!=", "value": "1"}}
+        historical_replay = apply_logged_transformation(casted, "filter", historical_details, replay=True)
+        assert historical_replay["row"].tolist() == ["c"]
+
+        new_details = stamp_action_details("filter", historical_details)
+        new_replay = apply_logged_transformation(casted, "filter", new_details, replay=True)
+        assert new_replay["row"].tolist() == ["b", "c"]
+
+        # Pipeline runs (replay=False) always use the new null-preserving semantics.
+        pipeline_run = apply_logged_transformation(casted, "filter", historical_details)
+        assert pipeline_run["row"].tolist() == ["b", "c"]
+
+    def test_filter_neq_replay_nullable_boolean_historical_and_new(self):
+        df = pd.DataFrame({"flag": ["true", None, "false"], "row": ["a", "b", "c"]})
+        casted = cast_data_type(df, "flag", "boolean")
+
+        historical_details = {"parameters": {"column": "flag", "condition": "!=", "value": "true"}}
+        assert apply_logged_transformation(casted, "filter", historical_details, replay=True)["row"].tolist() == ["c"]
+
+        new_details = stamp_action_details("filter", historical_details)
+        assert apply_logged_transformation(casted, "filter", new_details, replay=True)["row"].tolist() == ["b", "c"]
+
+    def test_http_filter_neq_nullable_int_checkpoint_revert_preserves_na(self, client, monkeypatch):
+        monkeypatch.setattr("os.fsync", lambda fd: None)
+        csv_data = "row,qty\n1,1\n2,\n3,3\n"
+        upload_res = client.post(
+            "/projects/upload",
+            files={"file": ("nullable_filter.csv", csv_data.encode("utf-8"), "text/csv")},
+            data={"projectName": "Nullable Filter Replay", "projectDescription": "Test fixture"},
+        )
+        assert upload_res.status_code == 200
+        proj_id = upload_res.json()["project_id"]
+
+        cast_res = client.post(
+            f"/projects/{proj_id}/transform",
+            json={
+                "operation_type": "castDataType",
+                "cast_data_type_params": {"column": "qty", "target_type": "integer"},
+            },
+        )
+        assert cast_res.status_code == 200
+
+        filter_res = client.post(
+            f"/projects/{proj_id}/transform",
+            json={"operation_type": "filter", "parameters": {"column": "qty", "condition": "!=", "value": "1"}},
+        )
+        assert filter_res.status_code == 200
+        assert [r[0] for r in filter_res.json()["rows"]] == [2, 3]
+
+        save_res = client.post(f"/projects/{proj_id}/save", params={"commit_message": "filtered"})
+        assert save_res.status_code == 200
+        checkpoints_res = client.get(f"/logs/checkpoints/{proj_id}")
+        assert checkpoints_res.status_code == 200
+        checkpoint_id = checkpoints_res.json()[-1]["id"]
+
+        del_res = client.post(
+            f"/projects/{proj_id}/transform",
+            json={"operation_type": "delRow", "row_params": {"index": 0}},
+        )
+        assert del_res.status_code == 200
+        assert [r[0] for r in del_res.json()["rows"]] == [3]
+
+        revert_res = client.post(f"/projects/{proj_id}/revert", params={"checkpoint_id": checkpoint_id})
+        assert revert_res.status_code == 200
+        assert [r[0] for r in revert_res.json()["rows"]] == [2, 3]
 
 
 class TestApplyLoggedTransformationDelRow:

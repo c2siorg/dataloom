@@ -38,12 +38,14 @@ from app.services.transformation_service.numeric import (
     scale_numeric,
 )
 from app.services.transformation_service.registry import (
+    FILTER_NA_NEQ_LOG_KEY,
     TRANSFORMATION_REGISTRY,
     TransformationSpec,
     apply_logged_transformation,
     operation_label,
     operation_summary,
     resolve_transformation,
+    stamp_action_details,
 )
 from app.services.transformation_service.reshape import (
     group_by,
@@ -66,6 +68,7 @@ from app.services.transformation_service.rows_columns import (
 )
 
 __all__ = [
+    "FILTER_NA_NEQ_LOG_KEY",
     "SUPPORTED_AGG_FUNCTIONS",
     "TRANSFORMATION_REGISTRY",
     "TransformationError",
@@ -103,6 +106,7 @@ __all__ = [
     "sample_rows",
     "scale_numeric",
     "split_column",
+    "stamp_action_details",
     "standardize_case",
     "standardize_dates",
     "string_replace",

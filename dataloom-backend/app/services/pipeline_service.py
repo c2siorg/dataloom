@@ -21,6 +21,7 @@ from app.services.transformation_service import (
     TransformationError,
     apply_logged_transformation,
     operation_label,
+    stamp_action_details,
 )
 from app.utils.logging import get_logger
 from app.utils.security import safe_transformation_error_detail
@@ -246,5 +247,6 @@ def apply_pipeline_to_project(
     result_df = apply_pipeline(df, steps, on_step)
     if before_commit is not None:
         before_commit()
-    commit_undoable_change(db, project, result_df, steps)
+    logged_steps = [(action_type, stamp_action_details(action_type, details)) for action_type, details in steps]
+    commit_undoable_change(db, project, result_df, logged_steps)
     return result_df

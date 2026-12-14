@@ -476,6 +476,22 @@ def operation_summary(action_type: str, action_details: dict, max_length: int = 
     return summary if len(summary) <= max_length else summary[: max_length - 1] + "…"
 
 
+FILTER_NA_NEQ_LOG_KEY = "filter_na_neq"
+
+
+def stamp_action_details(action_type: str | OperationType, action_details: dict) -> dict:
+    """Annotate newly logged action_details with current-semantics markers.
+
+    Historical ``filter`` log entries lack ``FILTER_NA_NEQ_LOG_KEY`` and replay
+    with the legacy ``!=`` null-exclusion behavior so saved checkpoints restore
+    their original rows. Newly recorded entries carry the marker so both live
+    runs and future replays preserve ``pd.NA`` on ``!=``.
+    """
+    if action_type == OperationType.filter and FILTER_NA_NEQ_LOG_KEY not in action_details:
+        return {**action_details, FILTER_NA_NEQ_LOG_KEY: True}
+    return action_details
+
+
 def apply_logged_transformation(
     df: pd.DataFrame, action_type: str, action_details: dict, *, replay: bool = False
 ) -> pd.DataFrame:
@@ -514,5 +530,9 @@ def apply_logged_transformation(
             return df
         raise
 
-    kwargs = {"validate_new_input": False} if replay and spec.new_input_guard else {}
+    kwargs: dict[str, object] = {}
+    if replay and spec.new_input_guard:
+        kwargs["validate_new_input"] = False
+    if replay and action_type == OperationType.filter:
+        kwargs["include_na_in_neq"] = bool(action_details.get(FILTER_NA_NEQ_LOG_KEY, False))
     return resolve_transformation(spec.func)(df, *args, **kwargs)
