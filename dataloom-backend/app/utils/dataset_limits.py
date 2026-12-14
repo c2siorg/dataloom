@@ -8,16 +8,26 @@ CPU of the expanded data, on the single process that serves every user.
 
 Two limits close that gap, both derived from the upload cap unless set:
 
-* ``max_dataset_cells`` (rows x columns): defaults to one cell per allowed
-  upload byte. Every CSV, TSV or JSON cell takes at least one byte of the file,
-  so no plain-text upload under the cap can exceed it; it only stops compressed
-  files from holding more data than the largest plain-text upload would.
+* ``max_dataset_cells`` (rows x columns of the parsed frame): defaults to one
+  cell per allowed upload byte. Every cell a CSV, TSV or JSON file spells out
+  takes at least one byte, so no rectangular plain-text upload under the cap
+  can exceed it.
+
+  The limit counts the frame an upload becomes, not the cells it spells out.
+  A JSON file is read into one rectangular frame over the union of its
+  records' keys, and a short CSV row is padded to the header's width; those
+  filled-in cells take no bytes of the file but take memory like any other.
+  So a sparse JSON (or ragged CSV) under the byte cap can exceed the limit,
+  and is refused with a 413 like a compressed file would be. This is
+  intended: a 10 MB JSON of records with distinct keys would otherwise expand
+  to billions of cells. Raise ``MAX_DATASET_CELLS`` to accept larger sparse
+  files.
 * ``max_uncompressed_upload_bytes``: for compressed formats, the size of the
   data once decompressed. Defaults to 20x the upload cap; real spreadsheets
   unzip to about 9x their size.
 
-Parquet and XLSX are checked from their metadata before any data is read, and
-every format is checked again after parsing. The checks apply to files as they
+Parquet and XLSX are checked from their metadata, and JSON from its records'
+keys, before any frame is built; every format is checked again after parsing. The checks apply to files as they
 are uploaded (new project, appended file and its preview, merge analysis and
 merge), not to project data already stored, so existing projects stay readable.
 """
@@ -31,6 +41,7 @@ from fastapi import HTTPException
 
 from app.config import get_settings
 from app.utils import df_cache
+from app.utils.file_formats import json_table_shape
 from app.utils.logging import get_logger
 from app.utils.pandas_helpers import read_table_safe
 from app.utils.security import format_size_limit
@@ -107,14 +118,26 @@ def _check_xlsx(path: Path) -> None:
     _check_uncompressed(uncompressed)
 
 
+def _check_json(path: Path) -> None:
+    # The reader unions every record's keys into a dense frame; refuse an
+    # oversized one before it is allocated.
+    shape = json_table_shape(path)
+    if shape is not None:
+        _check_cells(*shape)
+
+
 _PRE_PARSE_CHECKS = {
+    ".json": _check_json,
     ".parquet": _check_parquet,
     ".xlsx": _check_xlsx,
 }
 
 
 def check_uploaded_file(path: str | Path) -> None:
-    """Refuse a compressed upload from its metadata, before reading its data.
+    """Refuse an oversized upload before its DataFrame is built.
+
+    Parquet and XLSX are checked from their metadata, JSON from the rows and
+    distinct keys its records would expand to.
 
     Raises:
         DatasetTooLarge: If the file declares more cells, or more decompressed

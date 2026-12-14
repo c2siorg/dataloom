@@ -33,8 +33,8 @@ class Settings(BaseSettings):
         df_cache_max_bytes: Maximum total resident size of cached DataFrames.
         df_cache_max_entries: Maximum number of cached DataFrames.
         max_dataset_cells: Maximum cells (rows x columns) an uploaded file may
-            parse to. Unset means one cell per byte of ``max_upload_size_bytes``,
-            which no plain-text upload under that cap can exceed.
+            parse to. Unset means one cell per byte of ``max_upload_size_bytes``.
+            Sparse JSON and ragged CSV can exceed this after missing cells are filled.
         max_uncompressed_upload_bytes: Maximum size a compressed upload (Parquet,
             XLSX) may decompress to. Unset means 20x ``max_upload_size_bytes``.
         undo_snapshot_limit: Maximum number of pre-change snapshots kept per

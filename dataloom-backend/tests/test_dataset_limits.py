@@ -6,6 +6,7 @@ unzip to hundreds of megabytes of XML.
 """
 
 import io
+import json
 import uuid
 import zipfile
 from pathlib import Path
@@ -188,8 +189,8 @@ class TestParsedSizeIsChecked:
 
 class TestUploadsWithinTheLimitsAreAccepted:
     def test_densest_csv_under_the_byte_cap(self, client, limits):
-        """The default cell limit can never refuse a plain-text upload under the byte cap:
-        every cell takes at least one byte of the file."""
+        """The default cell limit can never refuse a rectangular plain-text upload under
+        the byte cap: every cell it spells out takes at least one byte of the file."""
         cap = 64 * 1024
         limits(max_upload_size_bytes=cap)
         width = 50
@@ -219,6 +220,57 @@ class TestUploadsWithinTheLimitsAreAccepted:
     @pytest.mark.parametrize(("name", "content"), [("broken.parquet", b"not parquet"), ("broken.xlsx", b"not a zip")])
     def test_unreadable_files_are_still_a_400(self, client, name, content):
         response = _upload(client, name, content)
+
+        assert response.status_code == 400, response.text
+
+
+def _sparse_json(records: int) -> bytes:
+    """Records that each use a key no other record has: ``records`` x ``records`` cells once read."""
+    return json.dumps([{f"k{i}": 1} for i in range(records)], separators=(",", ":")).encode()
+
+
+class TestSparseJson:
+    """The JSON reader unions record keys into a dense frame, so cells a record
+    omits count against the limit even though they take no bytes of the file."""
+
+    def test_sparse_json_under_the_byte_cap_is_refused_before_parsing(self, client, db, parse_spy):
+        content = _sparse_json(5_000)  # 25,000,000 cells from under 100 KB
+        assert len(content) < 100_000
+
+        response = _upload(client, "sparse.json", content)
+
+        assert response.status_code == 413, response.text
+        assert response.json()["detail"] == (
+            "The uploaded file holds 5,000 rows x 5,000 columns (25,000,000 cells); the limit is 10,485,760 cells."
+        )
+        assert parse_spy == []
+        assert _uploaded_files() == []
+        assert db.query(models.Project).count() == 0
+
+    def test_columns_are_the_union_of_flattened_keys(self, client, limits, parse_spy):
+        limits(max_dataset_cells=5)
+        content = json.dumps([{"a": 1, "meta": {"x": 1}}, {"b": 2, "meta": {"y": 2}}]).encode()
+
+        response = _upload(client, "nested.json", content)
+
+        assert response.status_code == 413, response.text
+        assert response.json()["detail"].startswith("The uploaded file holds 2 rows x 4 columns (8 cells)")
+        assert parse_spy == []
+
+    def test_sparse_json_within_the_limit_is_accepted(self, client, limits):
+        limits(max_dataset_cells=100)
+
+        response = _upload(client, "sparse.json", _sparse_json(10))
+
+        assert response.status_code == 200, response.text
+        assert response.json()["total_rows"] == 10
+        assert len(response.json()["columns"]) == 10
+
+    @pytest.mark.parametrize(
+        "content", [b"{not json", b"[1, 2]", b'[{"a": {"b": {"c": 1}}}]'], ids=["invalid", "scalars", "too-deep"]
+    )
+    def test_unreadable_json_is_still_a_400(self, client, content):
+        response = _upload(client, "bad.json", content)
 
         assert response.status_code == 400, response.text
 
