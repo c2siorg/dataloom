@@ -173,6 +173,7 @@ def reset_user_password(db: Session, reset_token: models.PasswordResetToken, new
             models.PasswordResetToken.expires_at > now,
         )
         .values(used=True)
+        .execution_options(synchronize_session=False)
     ).rowcount
     if not claimed:
         db.rollback()
