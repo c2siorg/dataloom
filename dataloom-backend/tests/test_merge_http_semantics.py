@@ -841,11 +841,17 @@ class TestMergeAtomicityLocksAndSummary:
     def test_project_merge_db_commit_failure_restores_working_copy_and_cleans_up(
         self, client, db, left_customers_project, right_orders_project, monkeypatch
     ):
-        """If db.commit fails after save_table_safe wrote the working copy, restore it and unlink snapshot."""
+        """If db.commit fails after the merged working copy was staged, keep the old one and clean up.
+
+        The merged data is written to a new working version that only the
+        commit selects, so a failed commit leaves the committed working copy
+        untouched and removes both the staged version and the stored file.
+        """
         from pathlib import Path
 
         from app.api.endpoints import merges as merges_ep
         from app.utils import pandas_helpers
+        from app.utils.security import resolve_upload_path
 
         proj_row = db.get(models.Project, uuid.UUID(left_customers_project))
         assert proj_row is not None
@@ -861,10 +867,12 @@ class TestMergeAtomicityLocksAndSummary:
 
         monkeypatch.setattr(merges_ep, "save_table_safe", _tracking_save)
 
+        versions_dir = resolve_upload_path(f"working-versions/{left_customers_project}")
         saw_merged_working_copy: list[bool] = []
 
         def _fail_commit():
-            saw_merged_working_copy.append("order_id" in working_path.read_text(encoding="utf-8"))
+            staged = [path for path in versions_dir.glob("*") if path.is_file()]
+            saw_merged_working_copy.append(any("order_id" in path.read_text(encoding="utf-8") for path in staged))
             raise RuntimeError("simulated db commit failure")
 
         monkeypatch.setattr(db, "commit", _fail_commit)
@@ -883,6 +891,7 @@ class TestMergeAtomicityLocksAndSummary:
 
         assert saw_merged_working_copy == [True]
         assert working_path.read_bytes() == original_bytes
+        assert not [path for path in versions_dir.glob("*") if path.is_file()]
         assert written_snapshots and not written_snapshots[0].exists()
         assert (
             db.query(models.ProjectFile)
