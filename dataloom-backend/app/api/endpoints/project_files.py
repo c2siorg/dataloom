@@ -18,7 +18,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from sqlmodel import Session
+from sqlmodel import Session, select
 from starlette.concurrency import run_in_threadpool
 
 from app import database, models, schemas
@@ -32,6 +32,7 @@ from app.services.project_service import (
     get_project_file,
     get_project_files,
 )
+from app.utils import df_cache
 from app.utils.dataset_limits import DatasetTooLarge, read_uploaded_table
 from app.utils.logging import get_logger
 from app.utils.pandas_helpers import dataframe_to_response, paginate_dataframe, read_table_safe
@@ -65,31 +66,6 @@ def _read_upload_df(file: UploadFile):
             tmp_path.unlink()
 
 
-def _append_and_log(
-    db: Session,
-    project: models.Project,
-    stored_path: str,
-    original_filename: str,
-    project_file_id: uuid.UUID,
-    page: int,
-    page_size: int,
-) -> dict:
-    """Append a stored inventory file onto the working copy and log it.
-
-    Shares the transform endpoint's persistence path: the new working copy
-    becomes visible when its change log and undo step commit.
-
-    The exclusive lock prevents another write from reading the same version
-    and overwriting the append. The lock is already held when calling
-    ``read_project_df``, so no second lock is acquired.
-
-    Returns:
-        The ProjectResponse payload for the combined data.
-    """
-    with project_write_lock(project.project_id):
-        return _append_and_log_locked(db, project, stored_path, original_filename, project_file_id, page, page_size)
-
-
 def _append_and_log_locked(
     db: Session,
     project: models.Project,
@@ -99,7 +75,7 @@ def _append_and_log_locked(
     page: int,
     page_size: int,
 ) -> dict:
-    """Body of :func:`_append_and_log`; assumes the project write lock is held."""
+    """Append and commit while the caller holds the project write lock."""
     df = read_project_df(project)
     new_df = read_table_safe(Path(stored_path))
     combined = append_dataframes(df, new_df)
@@ -125,6 +101,59 @@ def _append_and_log_locked(
         **resp,
         **pagination,
     }
+
+
+def _cleanup_stored_file(stored_path: Path) -> None:
+    """Invalidate cached DataFrame state and remove an unreferenced stored upload."""
+    df_cache.invalidate(stored_path)
+    with suppress(FileNotFoundError):
+        stored_path.unlink()
+
+
+def _commit_new_file_append(
+    db: Session,
+    project: models.Project,
+    stored_path: Path,
+    original_filename: str,
+    page: int,
+    page_size: int,
+) -> dict:
+    """Stage the inventory record and commit the append atomically under the write lock.
+
+    Re-checks for an active exclusive job once the write lock is held so a job
+    queued while the upload was streaming or parsing cannot race with the
+    append. Delete a failed upload only if its inventory row did not commit.
+    """
+    project_id = project.project_id
+    file_id = None
+    try:
+        with project_write_lock(project_id):
+            if db.scalar(select(models.Project.project_id).where(models.Project.project_id == project_id)) is None:
+                raise HTTPException(status_code=404, detail="Project not found")
+            ensure_no_active_exclusive_job(db, project_id)
+            project_file = create_project_file(
+                db,
+                project.project_id,
+                str(stored_path),
+                original_filename,
+                commit=False,
+            )
+            file_id = project_file.id
+            return _append_and_log_locked(
+                db,
+                project,
+                str(stored_path),
+                original_filename,
+                project_file.id,
+                page,
+                page_size,
+            )
+    except Exception:
+        db.rollback()
+        # The response can fail after commit. Keep files referenced by history.
+        if file_id is None or get_project_file(db, file_id, project_id) is None:
+            _cleanup_stored_file(stored_path)
+        raise
 
 
 def _preview_append(file: UploadFile, project: models.Project) -> dict:
@@ -184,19 +213,18 @@ async def add_file(
     try:
         await run_in_threadpool(read_uploaded_table, stored_path)
     except HTTPException as e:
-        with suppress(FileNotFoundError):
-            stored_path.unlink()
+        _cleanup_stored_file(stored_path)
         ext = Path(filename).suffix.lower()
         if e.status_code >= 500:
             raise HTTPException(status_code=400, detail=f"Could not parse the uploaded {ext} file.") from e
         raise
+    except Exception:
+        _cleanup_stored_file(stored_path)
+        raise
 
-    project_file = create_project_file(db, project.project_id, str(stored_path), filename)
-    # _append_and_log blocks on the project write lock and rewrites the working
-    # copy; keep it off the event loop.
-    return await run_in_threadpool(
-        _append_and_log, db, project, str(stored_path), filename, project_file.id, page, page_size
-    )
+    # _commit_new_file_append blocks on the project write lock, stages
+    # ProjectFile, and commits atomically with the working-copy update.
+    return await run_in_threadpool(_commit_new_file_append, db, project, stored_path, filename, page, page_size)
 
 
 @router.get("/{project_id}/files", response_model=list[schemas.ProjectFileResponse])
@@ -223,18 +251,20 @@ def reappend_project_file(
     409 while a job is rewriting the project.
     """
     ensure_no_active_exclusive_job(db, project.project_id)
-    project_file = get_project_file(db, file_id, project.project_id)
-    if project_file is None:
-        raise HTTPException(status_code=404, detail="Project file not found")
-    if not Path(project_file.file_path).exists():
-        raise HTTPException(status_code=404, detail="Stored file is missing from disk")
+    with project_write_lock(project.project_id):
+        ensure_no_active_exclusive_job(db, project.project_id)
+        project_file = get_project_file(db, file_id, project.project_id)
+        if project_file is None:
+            raise HTTPException(status_code=404, detail="Project file not found")
+        if not Path(project_file.file_path).exists():
+            raise HTTPException(status_code=404, detail="Stored file is missing from disk")
 
-    return _append_and_log(
-        db,
-        project,
-        project_file.file_path,
-        project_file.original_filename,
-        project_file.id,
-        page,
-        page_size,
-    )
+        return _append_and_log_locked(
+            db,
+            project,
+            project_file.file_path,
+            project_file.original_filename,
+            project_file.id,
+            page,
+            page_size,
+        )
