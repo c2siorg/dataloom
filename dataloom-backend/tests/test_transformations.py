@@ -270,6 +270,17 @@ class TestFilter:
         assert res_not_empty.empty
         assert list(res_not_empty.columns) == ["city"]
 
+    @pytest.mark.parametrize(("condition", "expected_names"), [("is_empty", ["Bob"]), ("is_not_empty", ["Alice"])])
+    def test_replay_filter_empty_checks_without_value(self, condition, expected_names):
+        from app.services.transformation_service.registry import apply_logged_transformation
+
+        df = pd.DataFrame({"name": ["Alice", "Bob"], "city": ["NYC", None]})
+        details = {"operation_type": "filter", "parameters": {"column": "city", "condition": condition}}
+
+        result = apply_logged_transformation(df, "filter", details)
+
+        assert result["name"].tolist() == expected_names
+
 
 class TestSort:
     def test_sort_ascending(self, sample_df):
