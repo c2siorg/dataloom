@@ -507,6 +507,8 @@ def encode_categorical(
         categories_to_encode = [str(cat) for cat in raw_categories]
 
         dummy_col_names = [f"{prefix_str}_{cat}" for cat in categories_to_encode]
+        if len(dummy_col_names) != len(set(dummy_col_names)):
+            raise TransformationError(f"One-hot encoding column '{column}' produces duplicate dummy column names.")
         collisions = [
             col
             for col in dummy_col_names
