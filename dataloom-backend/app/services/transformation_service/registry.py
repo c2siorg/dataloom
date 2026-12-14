@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import pandas as pd
 
 from app.schemas import OperationType
+from app.schemas.transforms import TEXT_MATCH_FILTER_CONDITIONS
 from app.services.transformation_service.common import TransformationError
 from app.utils.logging import get_logger
 
@@ -92,7 +93,9 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
             d["parameters"]["column"],
             d["parameters"]["condition"],
             d["parameters"].get("value", ""),
+            d["parameters"].get("numeric_text"),
         ),
+        new_input_guard=True,
     ),
     OperationType.sort: TransformationSpec(
         func="apply_sort",
@@ -532,6 +535,10 @@ def operation_label(action_type: str) -> str:
     return spec.label if spec else str(action_type)
 
 
+# Set by the server for replay, not something the user chose.
+_INTERNAL_PARAMS = frozenset({"numeric_text"})
+
+
 def _summary_value(value: object) -> str:
     """Render one parameter value for a reader, not for a debugger."""
     if isinstance(value, list):
@@ -556,9 +563,28 @@ def operation_summary(action_type: str, action_details: dict, max_length: int = 
     if not isinstance(params, dict) or not params:
         return ""
 
-    parts = [f"{key}: {_summary_value(value)}" for key, value in params.items() if value not in (None, "", [], {})]
+    parts = [
+        f"{key}: {_summary_value(value)}"
+        for key, value in params.items()
+        if key not in _INTERNAL_PARAMS and value not in (None, "", [], {})
+    ]
     summary = ", ".join(parts)
     return summary if len(summary) <= max_length else summary[: max_length - 1] + "…"
+
+
+def stamp_new_input(action_type: str, action_details: dict) -> dict:
+    """Return a step's details as a fresh run logs them.
+
+    A text-match filter saved without ``numeric_text`` runs with today's
+    matching, so it has to be logged that way or a later replay of the log
+    restores different rows.
+    """
+    if action_type != OperationType.filter:
+        return action_details
+    params = action_details.get("parameters")
+    if not isinstance(params, dict) or params.get("condition") not in TEXT_MATCH_FILTER_CONDITIONS:
+        return action_details
+    return {**action_details, "parameters": {**params, "numeric_text": "display"}}
 
 
 def apply_logged_transformation(

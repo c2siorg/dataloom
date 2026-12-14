@@ -50,6 +50,7 @@ from app.services.transformation_service.registry import (
     operation_label,
     operation_summary,
     resolve_transformation,
+    stamp_new_input,
 )
 from app.services.transformation_service.reshape import (
     group_by,
@@ -106,6 +107,7 @@ __all__ = [
     "melt_dataframe",
     "operation_label",
     "operation_summary",
+    "stamp_new_input",
     "pivot_table",
     "rank_numeric",
     "rename_column",
