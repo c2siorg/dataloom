@@ -7,6 +7,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from app import models
 from app.services.auth_service import create_user, verify_password
 from tests.conftest import TEST_USER_PASSWORD
