@@ -10,6 +10,7 @@ from pathlib import Path
 import bcrypt
 import jwt
 from fastapi import HTTPException
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlmodel import Session
 
@@ -162,13 +163,27 @@ def validate_reset_token(db: Session, raw_token: str) -> models.PasswordResetTok
 
 
 def reset_user_password(db: Session, reset_token: models.PasswordResetToken, new_password: str) -> None:
-    """Update user password and mark token as used."""
+    """Atomically claim the reset token and update the user's password."""
+    now = datetime.now(UTC)
+    claimed = db.execute(
+        update(models.PasswordResetToken)
+        .where(
+            models.PasswordResetToken.id == reset_token.id,
+            models.PasswordResetToken.used.is_(False),
+            models.PasswordResetToken.expires_at > now,
+        )
+        .values(used=True)
+    ).rowcount
+    if not claimed:
+        db.rollback()
+        raise ValueError("Invalid or expired reset token")
+
     user = db.query(models.User).filter(models.User.id == reset_token.user_id).first()
     if not user:
+        db.rollback()
         raise ValueError("User not found")
 
     user.password_hash = hash_password(new_password)
-    reset_token.used = True
     db.commit()
     logger.info("Password reset successful for user: %s", user.id)
 
