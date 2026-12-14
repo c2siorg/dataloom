@@ -189,7 +189,16 @@ def take_snapshot(project_id: uuid.UUID, working_path: str) -> str:
     snapshot_dir = _snapshot_dir(project_id)
     snapshot_dir.mkdir(parents=True, exist_ok=True)
     snapshot_path = resolve_upload_path(f"snapshots/{project_id}/{uuid.uuid4().hex}{Path(working_path).suffix}")
-    shutil.copyfile(working_path, snapshot_path)
+    try:
+        shutil.copyfile(working_path, snapshot_path)
+    except BaseException:
+        # A copy that fails part-way can leave a partial file. Nothing records
+        # its path, so retention would never clean it up.
+        try:
+            snapshot_path.unlink(missing_ok=True)
+        except OSError:
+            logger.exception("Failed to remove partial checkpoint snapshot: %s", snapshot_path)
+        raise
     df_cache.alias(working_path, snapshot_path)
     return str(snapshot_path)
 
@@ -275,7 +284,16 @@ def take_checkpoint_snapshot(project_id: uuid.UUID, working_path: str) -> str:
     snapshot_path = resolve_upload_path(
         f"snapshots/{project_id}/checkpoints/{uuid.uuid4().hex}{Path(working_path).suffix}"
     )
-    shutil.copyfile(working_path, snapshot_path)
+    try:
+        shutil.copyfile(working_path, snapshot_path)
+    except BaseException:
+        # A copy that fails part-way can leave a partial file. Nothing records
+        # its path, so retention would never clean it up.
+        try:
+            snapshot_path.unlink(missing_ok=True)
+        except OSError:
+            logger.exception("Failed to remove partial checkpoint snapshot: %s", snapshot_path)
+        raise
     df_cache.alias(working_path, snapshot_path)
     return str(snapshot_path)
 

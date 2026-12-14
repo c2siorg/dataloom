@@ -17,7 +17,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app import models
 from app.config import get_settings
-from app.services import project_service
+from app.services import file_service, project_service, replay_service
 from app.utils.pandas_helpers import save_table_safe
 from tests.conftest import TEST_USER_PASSWORD
 from tests.test_undo_redo import _edit_cell, _rows, _sort, _transform, _upload, _working_copy
@@ -111,7 +111,11 @@ class TestRevertRestoresWhatWasSaved:
         )
         assert last.action_type == "revert"
         assert last.applied is True
-        assert last.action_details == {"checkpoint_id": str(checkpoint.id), "log_position": checkpoint.log_position}
+        assert last.action_details == {
+            "checkpoint_id": str(checkpoint.id),
+            "log_position": checkpoint.log_position,
+            "state_digest": replay_service.state_digest(pd.read_csv(checkpoint.snapshot_path)),
+        }
         unapplied = (
             db.query(models.ProjectChangeLog)
             .filter(
@@ -235,6 +239,118 @@ class TestReplayFallback:
         assert pd.read_csv(_working_copy(db, project_id)).to_dict("records") == [{"name": "Zed", "age": 99}]
 
 
+def _set_undo_snapshot_limit(monkeypatch, limit: int) -> None:
+    monkeypatch.setattr(get_settings(), "undo_snapshot_limit", limit)
+
+
+def _revert_to_sorted_then_save_later(client, db) -> tuple[str, models.Checkpoint, models.Checkpoint, list, bytes]:
+    """Revert to a checkpoint whose snapshot a replay disagrees with, edit, and save again.
+
+    Returns the project, the reverted-to checkpoint, the later checkpoint, the
+    rows the later save returned and the working copy's bytes at that save.
+    """
+    project_id, _, _ = _codes_sorted_and_saved(client, db)
+    sorted_checkpoint = _checkpoint(db, project_id, "sorted")
+    _transform(client, project_id, _sort("label", ascending=False))
+    assert _revert(client, project_id, sorted_checkpoint.id).status_code == 200
+    _transform(client, project_id, _edit_cell(0, 2, "edited"))
+    later_rows = _save(client, project_id, "later")["rows"]
+    later_bytes = _working_copy(db, project_id).read_bytes()
+    return project_id, sorted_checkpoint, _checkpoint(db, project_id, "later"), later_rows, later_bytes
+
+
+class TestReplayAfterASnapshotRevert:
+    """A revert from a snapshot is logged at the checkpoint's position; a later
+    replay must land on the bytes that revert restored, not on what replaying
+    the log up to that position produces."""
+
+    def test_later_checkpoint_without_a_copy_replays_through_the_snapshot(self, client, db):
+        project_id, _, later, later_rows, later_bytes = _revert_to_sorted_then_save_later(client, db)
+        assert later_rows == [[9, "edited"], [10, "first"], [100, "third"]]
+        Path(later.snapshot_path).unlink()
+        _transform(client, project_id, _sort("label"))
+
+        response = _revert(client, project_id, later.id)
+
+        assert response.status_code == 200, response.text
+        assert response.json()["rows"] == later_rows
+        assert _rows(client, project_id) == later_rows
+        summary = _compare(client, project_id, later.id).json()["summary"]
+        assert (summary["added_rows"], summary["removed_rows"], summary["changed_cells"]) == (0, 0, 0)
+
+    def test_lost_snapshot_that_replay_disagrees_with_is_reported(self, client, db):
+        project_id, sorted_checkpoint, later, _, _ = _revert_to_sorted_then_save_later(client, db)
+        Path(later.snapshot_path).unlink()
+        Path(sorted_checkpoint.snapshot_path).unlink()
+        _transform(client, project_id, _sort("label"))
+        before = _working_copy(db, project_id).read_bytes()
+
+        response = _revert(client, project_id, later.id)
+
+        assert response.status_code == 400, response.text
+        assert "does not reproduce" in response.json()["detail"]
+        assert _working_copy(db, project_id).read_bytes() == before
+        assert _compare(client, project_id, later.id).status_code == 400
+
+    def test_lost_snapshot_that_replay_agrees_with_still_restores(self, client, db):
+        project_id = _upload(client, b"name,age\nAlice,30\nBob,25\nCharlie,35\n")
+        _transform(client, project_id, FILTER_AGE_OVER_26)
+        _save(client, project_id, "filtered")
+        filtered = _checkpoint(db, project_id, "filtered")
+        _transform(client, project_id, _sort("name", ascending=False))
+        assert _revert(client, project_id, filtered.id).status_code == 200
+        _transform(client, project_id, _sort("age"))
+        _save(client, project_id, "later")
+        later = _checkpoint(db, project_id, "later")
+        Path(filtered.snapshot_path).unlink()
+        Path(later.snapshot_path).unlink()
+
+        response = _revert(client, project_id, later.id)
+
+        assert response.status_code == 200, response.text
+        assert [row[0] for row in response.json()["rows"]] == ["Alice", "Charlie"]
+
+    def test_undo_fallback_replays_through_the_snapshot(self, client, db, monkeypatch):
+        """Undo without a snapshot of its own replays the whole log, revert rows included."""
+        project_id, saved_rows, saved_bytes = _codes_sorted_and_saved(client, db)
+        checkpoint = _checkpoint(db, project_id, "sorted")
+        _transform(client, project_id, _sort("label", ascending=False))
+        assert _revert(client, project_id, checkpoint.id).status_code == 200
+        _set_undo_snapshot_limit(monkeypatch, 0)
+        _transform(client, project_id, _sort("label", ascending=False))
+
+        response = client.post(f"/projects/{project_id}/undo")
+
+        assert response.status_code == 200, response.text
+        assert response.json()["rows"] == saved_rows
+
+    def test_rows_before_the_snapshot_revert_are_not_replayed(self, client, db):
+        """A step that no longer replays, logged before the revert, cannot break later checkpoints."""
+        project_id = _upload(client, b"name,qty\nAlice,3\nBob,unknown\nCara,5\n", "qty.csv")
+        working_copy = _working_copy(db, project_id)
+        save_table_safe(pd.DataFrame({"name": ["Alice", "Bob", "Cara"], "qty": [3, None, 5]}), str(working_copy))
+        project_service.log_transformation(
+            db,
+            uuid.UUID(project_id),
+            "castDataType",
+            {"cast_data_type_params": {"column": "qty", "target_type": "integer"}},
+        )
+        _save(client, project_id, "after cast")
+        after_cast = _checkpoint(db, project_id, "after cast")
+        _transform(client, project_id, _sort("name", ascending=False))
+        assert _revert(client, project_id, after_cast.id).status_code == 200
+        _transform(client, project_id, _sort("name", ascending=False))
+        later_rows = _save(client, project_id, "later")["rows"]
+        later = _checkpoint(db, project_id, "later")
+        Path(later.snapshot_path).unlink()
+        _transform(client, project_id, _sort("name"))
+
+        response = _revert(client, project_id, later.id)
+
+        assert response.status_code == 200, response.text
+        assert response.json()["rows"] == later_rows
+
+
 class TestSnapshotLifecycle:
     def test_save_keeps_a_copy_of_the_working_copy(self, client, db):
         project_id, _, saved_bytes = _codes_sorted_and_saved(client, db)
@@ -304,6 +420,27 @@ class TestSnapshotLifecycle:
 
         response = _revert(client, project_id, checkpoint.id)
 
+        assert response.status_code == 200, response.text
+        assert [row[0] for row in response.json()["rows"]] == ["Alice", "Charlie"]
+
+    def test_partial_copy_is_removed_and_the_save_replays(self, client, db, monkeypatch):
+        """A copy that fails after writing some bytes must not leave an untracked file behind."""
+
+        def copy_then_fail(src, dst, *args, **kwargs):
+            Path(dst).write_bytes(Path(src).read_bytes()[:5])
+            raise OSError(28, "No space left on device")
+
+        project_id = _upload(client, b"name,age\nAlice,30\nBob,25\nCharlie,35\n")
+        _transform(client, project_id, FILTER_AGE_OVER_26)
+        with monkeypatch.context() as patch:
+            patch.setattr(file_service.shutil, "copyfile", copy_then_fail)
+            _save(client, project_id, "no copy")
+
+        checkpoint = _checkpoint(db, project_id, "no copy")
+        assert checkpoint.snapshot_path is None
+        assert _checkpoint_files(project_id) == []
+        _transform(client, project_id, _sort("name", ascending=False))
+        response = _revert(client, project_id, checkpoint.id)
         assert response.status_code == 200, response.text
         assert [row[0] for row in response.json()["rows"]] == ["Alice", "Charlie"]
 

@@ -554,7 +554,11 @@ def _replay_change_log(db: Session, project_id: uuid.UUID, working_path: str):
     original file with the steps before the last revert stacked on top of it.
     """
     df = read_table_safe(get_original_path(working_path))
-    return replay_service.replay_log_rows(df, replay_service.load_log_rows(db, project_id))
+    return replay_service.replay_log_rows(
+        df,
+        replay_service.load_log_rows(db, project_id),
+        checkpoint_snapshots=replay_service.checkpoint_snapshot_paths(db, project_id),
+    )
 
 
 def _snapshot_or_500(project_id: uuid.UUID, working_path: str, action: str) -> str:

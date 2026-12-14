@@ -755,6 +755,10 @@ def revert_project(
     target_position = checkpoint.log_position if checkpoint is not None else None
     snapshot_path = usable_checkpoint_snapshot(checkpoint)
     df = load_checkpoint_state(db, project, checkpoint, on_step=on_step)
+    # Data restored from a snapshot can differ from what a replay of the log
+    # produces; record what was restored, so a later replay that has lost the
+    # snapshot can tell (see replay_service).
+    restored_digest = replay_service.state_digest(df) if snapshot_path is not None else None
 
     if before_commit is not None:
         before_commit()
@@ -780,7 +784,7 @@ def revert_project(
 
         # Records the revert as the log row that makes the rewrite reproducible,
         # clears the unapplied rows it just discarded and commits.
-        log_revert(db, project_id, checkpoint_id, target_position)
+        log_revert(db, project_id, checkpoint_id, target_position, restored_digest=restored_digest)
     except Exception:
         db.rollback()
         try:
@@ -843,6 +847,8 @@ def log_revert(
     project_id: uuid.UUID,
     checkpoint_id: uuid.UUID | None,
     log_position: int | None,
+    *,
+    restored_digest: str | None = None,
 ) -> None:
     """Record a revert in the change log, committing the bookkeeping.
 
@@ -861,6 +867,8 @@ def log_revert(
         checkpoint_id: The checkpoint the user went back to, or None for the
             original file.
         log_position: The log position that checkpoint points at, or None.
+        restored_digest: :func:`replay_service.state_digest` of the data the
+            revert wrote, when it came from the checkpoint's snapshot.
     """
     stale_snapshots = discard_undo_history(db, project_id)
     db.query(models.ProjectChangeLog).filter(
@@ -871,7 +879,7 @@ def log_revert(
         models.ProjectChangeLog(
             project_id=project_id,
             action_type=replay_service.REVERT_ACTION_TYPE,
-            action_details=replay_service.revert_action_details(checkpoint_id, log_position),
+            action_details=replay_service.revert_action_details(checkpoint_id, log_position, restored_digest),
             applied=True,
         )
     )
