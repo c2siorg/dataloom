@@ -10,6 +10,7 @@ TrueType paragraph font, so right-to-left text is reshaped and reordered here an
 reaches reportlab as already-positioned presentation forms.
 """
 
+import re
 import unicodedata
 from functools import cache
 from pathlib import Path
@@ -97,11 +98,19 @@ def font_runs(text: str, base_font: str) -> list[tuple[str, str]]:
     return runs
 
 
+_XML_ILLEGAL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _strip_xml_illegal(text: str) -> str:
+    return _XML_ILLEGAL_RE.sub("", text)
+
+
 def font_markup(text: str, base_font: str) -> str:
     """Paragraph markup for text, with user text escaped and fallback runs tagged."""
+    cleaned = _strip_xml_illegal(text)
     return "".join(
         escape(run) if font == base_font else f'<font name="{font}">{escape(run)}</font>'
-        for font, run in font_runs(text, base_font)
+        for font, run in font_runs(cleaned, base_font)
     )
 
 

@@ -105,7 +105,10 @@ const MenuNavbar = ({ projectId }: MenuNavbarProps) => {
     try {
       const response = await saveProject(projectId, message, page, pageSize);
       // Use the paginated response to update the table immediately instead of a full reload
-      updateData(response.columns, response.rows, { resetColumnOrder: false });
+      updateData(response.columns, response.rows, {
+        dtypes: response.dtypes,
+        resetColumnOrder: false,
+      });
       setPaginationData(response);
       // Saving creates a checkpoint and marks pending logs as applied.
       refreshCheckpoints();
@@ -120,7 +123,7 @@ const MenuNavbar = ({ projectId }: MenuNavbarProps) => {
     try {
       const response = await undoLastTransformation(projectId, page, pageSize);
       closePanel();
-      updateData(response.columns, response.rows, { resetColumnOrder: false });
+      updateData(response.columns, response.rows, { dtypes: response.dtypes });
       setPaginationData(response);
       // Undo removes the last log entry.
       refreshLogs();
@@ -138,7 +141,7 @@ const MenuNavbar = ({ projectId }: MenuNavbarProps) => {
     try {
       const response = await redoLastTransformation(projectId, page, pageSize);
       closePanel();
-      updateData(response.columns, response.rows, { resetColumnOrder: false });
+      updateData(response.columns, response.rows, { dtypes: response.dtypes });
       setPaginationData(response);
       // Redo re-inserts the undone log entries.
       refreshLogs();
@@ -158,7 +161,10 @@ const MenuNavbar = ({ projectId }: MenuNavbarProps) => {
 
       const response = await resetProject(projectId, page, pageSize);
 
-      updateData(response.columns, response.rows, { resetColumnOrder: true });
+      updateData(response.columns, response.rows, {
+        dtypes: response.dtypes,
+        resetColumnOrder: true,
+      });
       setPaginationData(response);
 
       // Reset clears all transformation history and checkpoints.

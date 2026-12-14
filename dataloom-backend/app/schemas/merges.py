@@ -32,6 +32,11 @@ class MergeAnalyzeRequest(BaseModel):
     how: JoinType = JoinType.inner
     suffixes: tuple[str, str] = ("_left", "_right")
 
+    @model_validator(mode="after")
+    def _check_suffixes(self) -> "MergeAnalyzeRequest":
+        validate_merge_suffixes(self.suffixes)
+        return self
+
 
 class MergeColumnInfo(BaseModel):
     """Information on a column projected in a merge result."""
