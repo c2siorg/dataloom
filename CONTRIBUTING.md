@@ -1,10 +1,12 @@
 # Contributing to DataLoom
 
-Thank you for your interest in contributing to DataLoom! This document provides guidelines and instructions for contributing.
+> [!IMPORTANT]
+> **DataLoom is moving to [TensorMap](https://github.com/c2siorg/tensormap).** We plan to bring DataLoom’s data preparation tools into TensorMap. For new work, start with [TensorMap’s contribution guide](https://github.com/c2siorg/tensormap/blob/main/CONTRIBUTING.md).
+>
+> Only repository collaborators can open new pull requests here during the transition. If you already have a DataLoom pull request open, keep working on it here. You don’t need to resubmit it. Issues and comments remain open.
 
 ## Contents
 
-- [Picking Up Work](#picking-up-work)
 - [Getting Started](#getting-started)
 - [Development Setup](#development-setup)
   - [Prerequisites](#prerequisites)
@@ -22,29 +24,15 @@ Thank you for your interest in contributing to DataLoom! This document provides 
 - [Requesting Features](#requesting-features)
 - [License](#license)
 
-## Picking Up Work
-
-You do not need to be assigned to an issue before you contribute. Assignment is not compulsory.
-
-You can start in either of these two ways:
-
-- Open a pull request for an existing issue. Link the issue in the pull request description.
-- Open a new issue for the bug or the feature, then open a pull request for it.
-
-For a large change, comment on the issue before you start. This tells the other contributors what you work on, and it prevents duplicate pull requests.
-
 ## Getting Started
 
-1. **Fork** the repository on GitHub.
-2. **Clone** your fork locally:
-   ```bash
-   git clone https://github.com/<your-username>/dataloom.git
-   cd dataloom
-   ```
-3. **Create a branch** for your changes:
-   ```bash
-   git checkout -b feature/your-feature-name
-   ```
+Use the source branch of your existing pull request. If you need a fresh copy of your fork, substitute your GitHub username and branch name in these commands.
+
+```bash
+git clone https://github.com/<your-username>/dataloom.git
+cd dataloom
+git switch <your-branch>
+```
 
 ## Development Setup
 
@@ -117,7 +105,7 @@ The frontend development server will start at `http://localhost:3200`.
 
 ## Development Workflow
 
-1. Make your changes in a feature branch.
+1. Make your changes on the branch for your pull request.
 2. Test your changes:
    - **Backend:** `cd dataloom-backend && uv run pytest`
    - **Frontend:** `cd dataloom-frontend && npm run test`
@@ -125,7 +113,7 @@ The frontend development server will start at `http://localhost:3200`.
    - **Backend:** `uv run ruff check .` and `uv run ruff format .`
    - **Frontend:** `npm run lint` and `npm run format`
 4. Commit your changes with a clear, descriptive commit message.
-5. Push your branch to your fork and open a pull request against the `main` branch.
+5. Push to the same branch to update your existing pull request. If you’re a repository collaborator opening a new pull request, target `main` and link the relevant issue.
 
 ### Benchmarks
 
