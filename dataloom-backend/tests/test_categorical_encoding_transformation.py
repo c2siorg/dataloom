@@ -39,6 +39,24 @@ def sample_categorical_df():
     return pd.DataFrame(data)
 
 
+class _SameLabel:
+    def __init__(self, value: int, label: str = "dup"):
+        self.value = value
+        self.label = label
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _SameLabel) and self.value == other.value
+
+    def __hash__(self) -> int:
+        return hash(self.value)
+
+    def __lt__(self, other: _SameLabel) -> bool:
+        return self.value < other.value
+
+    def __str__(self) -> str:
+        return self.label
+
+
 class TestOneHotEncoding:
     """Tests for One-Hot dummy indicator expansion and collinearity controls."""
 
@@ -389,3 +407,23 @@ class TestOneHotNonStringColumns:
         result = encode_categorical(df, "b", method="one_hot")
         assert result["b_False"].tolist() == [0, 1, 0]
         assert result["b_True"].tolist() == [1, 0, 1]
+
+    def test_one_hot_float_with_nan_activates_matching_rows(self):
+        df = pd.DataFrame({"score": [1.5, 2.5, 1.5, np.nan]})
+        result = encode_categorical(df, "score", method="one_hot")
+        assert result["score_1.5"].tolist() == [1, 0, 1, 0]
+        assert result["score_2.5"].tolist() == [0, 1, 0, 0]
+
+    def test_one_hot_datetime_column_activates_matching_rows(self):
+        df = pd.DataFrame({"day": pd.to_datetime(["2024-01-01", "2024-01-02", "2024-01-01", None])})
+        result = encode_categorical(df, "day", method="one_hot")
+        col_jan1 = f"day_{pd.Timestamp('2024-01-01')}"
+        col_jan2 = f"day_{pd.Timestamp('2024-01-02')}"
+        assert result[col_jan1].tolist() == [1, 0, 1, 0]
+        assert result[col_jan2].tolist() == [0, 1, 0, 0]
+
+    def test_one_hot_duplicate_stringified_category_names_rejected(self):
+        """Raises TransformationError when distinct native categories stringify to the same dummy column name."""
+        df = pd.DataFrame({"val": [_SameLabel(1), _SameLabel(2), _SameLabel(1)]})
+        with pytest.raises(TransformationError, match="produces duplicate dummy column names"):
+            encode_categorical(df, column="val", method="one_hot")
