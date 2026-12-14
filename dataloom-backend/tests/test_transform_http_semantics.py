@@ -1320,21 +1320,20 @@ def test_transform_filter_blank_value_rejected_for_non_equality_conditions(clien
     assert blank.status_code == 422, blank.text
 
 
-def test_transform_filter_explicit_empty_string_distinguished_from_null(client, tmp_path):
-    path = tmp_path / "empty_vs_null.json"
-    path.write_text(
-        '[{"id": 1, "note": ""}, {"id": 2, "note": null}, {"id": 3, "note": "hello"}]',
-        encoding="utf-8",
+@pytest.fixture
+def notes_project_id(client):
+    content = b'[{"id": 1, "note": ""}, {"id": 2, "note": null}, {"id": 3, "note": "hello"}]'
+    upload = client.post(
+        "/projects/upload",
+        files={"file": ("notes.json", content, "application/json")},
+        data={"projectName": "Saved filter", "projectDescription": "fixture"},
     )
-    with open(path, "rb") as f:
-        upload = client.post(
-            "/projects/upload",
-            files={"file": ("empty_vs_null.json", f, "application/json")},
-            data={"projectName": "EmptyVsNull", "projectDescription": "fixture"},
-        )
     assert upload.status_code == 200, upload.text
-    pid = upload.json()["project_id"]
+    return upload.json()["project_id"]
 
+
+def test_transform_filter_explicit_empty_string_distinguished_from_null(client, notes_project_id):
+    pid = notes_project_id
     eq_empty = client.post(
         f"/projects/{pid}/transform",
         params={"preview": "true"},
@@ -1366,6 +1365,27 @@ def test_transform_filter_explicit_empty_string_distinguished_from_null(client, 
     )
     assert is_not_empty.status_code == 200, is_not_empty.text
     assert [row[0] for row in is_not_empty.json()["rows"]] == [1, 3]
+
+
+@pytest.mark.parametrize(
+    ("params", "expected_ids"),
+    [
+        ({"condition": "=", "value": ""}, [1]),
+        ({"condition": "!=", "value": ""}, [2, 3]),
+        ({"condition": "is_empty"}, [2]),
+        ({"condition": "is_not_empty"}, [1, 3]),
+    ],
+)
+def test_filter_commit_preserves_empty_string_and_null_distinction(client, notes_project_id, params, expected_ids):
+    pid = notes_project_id
+    response = client.post(
+        f"/projects/{pid}/transform",
+        json={"operation_type": "filter", "parameters": {"column": "note", **params}},
+    )
+    assert response.status_code == 200, response.text
+    saved = client.get(f"/projects/get/{pid}")
+    assert saved.status_code == 200
+    assert [row[0] for row in saved.json()["rows"]] == expected_ids
 
 
 def test_transform_expanded_filter_undo_redo_revert_and_pipeline_replay(client, tmp_path):

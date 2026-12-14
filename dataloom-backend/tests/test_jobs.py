@@ -9,6 +9,7 @@ the interleaving is deterministic rather than timed.
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 import pandas as pd
@@ -16,8 +17,10 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select
+from sqlmodel import Session
 
 from app import models
+from app.api.endpoints import projects
 from app.jobs import context as job_context
 from app.jobs import runner as runner_module
 from app.jobs.registry import PROJECT_GONE
@@ -616,6 +619,28 @@ class TestGuards:
         db.commit()
         assert client.delete(f"/projects/{project_id}").status_code == 200
         assert _count(db, models.Job) == 0
+
+    def test_delete_rechecks_for_jobs_queued_while_waiting_for_write_lock(
+        self, client, db, test_user, project_id, monkeypatch
+    ):
+        write_lock = projects.project_write_lock
+        queued_id = None
+
+        @contextmanager
+        def queue_before_lock(pid):
+            nonlocal queued_id
+            assert pid == uuid.UUID(project_id)
+            with Session(db.get_bind()) as job_db:
+                queued_id = _active_job(job_db, test_user, project_id, status=models.JOB_QUEUED).id
+            with write_lock(pid):
+                yield
+
+        monkeypatch.setattr(projects, "project_write_lock", queue_before_lock)
+        response = client.delete(f"/projects/{project_id}")
+
+        assert response.status_code == 409
+        assert response.json()["active_job_id"] == str(queued_id)
+        assert client.get(f"/projects/get/{project_id}").status_code == 200
 
     def test_sync_revert_and_apply_are_409_while_a_job_is_active(self, client, db, test_user, project_id):
         pipeline_id = _create_pipeline(client, project_id, [FILTER])
