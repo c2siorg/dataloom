@@ -61,7 +61,8 @@ def _scalarize_unhashable_columns(df: pd.DataFrame) -> pd.DataFrame:
     """
     nested_columns = [
         column
-        for column in df.select_dtypes(include=["object"]).columns
+        for column in df.columns
+        if (pd.api.types.is_object_dtype(df[column].dtype) or isinstance(df[column].dtype, pd.StringDtype))
         if any(isinstance(v, (list, dict, tuple, set, np.ndarray)) for v in df[column])
     ]
     if not nested_columns:
@@ -78,13 +79,13 @@ def _scalarize_unhashable_columns(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _read_and_infer(path: Path) -> pd.DataFrame:
-    """Parse a dataset file and infer its datetime columns.
+    """Parse a dataset file and infer datetime columns where its format needs it.
 
     Split out of :func:`read_table_safe` so it can be handed to the DataFrame
     cache as a plain ``path -> DataFrame`` loader.
     """
     fmt = get_format(path)
-    df = _infer_datetime_columns(fmt.read(path))
+    df = fmt.read(path)
     # Only Parquet can carry nested cells into a DataFrame: CSV/TSV/Excel
     # cells are always scalars and the JSON reader already scalarises
     # arrays, so scanning every object column of every read for nested
@@ -93,7 +94,7 @@ def _read_and_infer(path: Path) -> pd.DataFrame:
     # when this ran unconditionally).
     if fmt.extension == ".parquet":
         return _scalarize_unhashable_columns(df)
-    return df
+    return _infer_datetime_columns(df)
 
 
 def read_table_safe(path: Path, *, use_cache: bool = True) -> pd.DataFrame:
@@ -102,9 +103,9 @@ def read_table_safe(path: Path, *, use_cache: bool = True) -> pd.DataFrame:
     The format is resolved from the file extension via the format registry, so
     CSV/TSV/JSON/XLS/XLSX/Parquet all flow through this single helper.
 
-    Datetime-like string columns are inferred immediately after reading so all
-    downstream consumers, including profiling and response building, receive
-    consistent dtypes.
+    Datetime-like strings are inferred on formats that do not store dtypes.
+    Parquet schemas are trusted so intentional date-like strings and explicit
+    casts survive subsequent reads.
 
     Args:
         path: Path to the dataset file.

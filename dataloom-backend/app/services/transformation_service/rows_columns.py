@@ -440,6 +440,17 @@ def change_cell_value(
             f"Cannot store {value!r} in column '{column_name}' ({df[column_name].dtype})."
         ) from exc
 
+    # A string/object column may become numeric through repeated cell edits
+    # (for example, editing "x", "y", "z" to "10", "9", "100"). Re-infer only
+    # when every non-null value is numeric; mixed and text-only columns stay
+    # object/string so their existing semantics are preserved.
+    if pd.api.types.is_object_dtype(df[column_name].dtype) or isinstance(df[column_name].dtype, pd.StringDtype):
+        non_null = df[column_name].dropna()
+        if len(non_null):
+            numeric = pd.to_numeric(non_null, errors="coerce")
+            if numeric.notna().all():
+                df[column_name] = pd.to_numeric(df[column_name], errors="coerce")
+
     return df
 
 
