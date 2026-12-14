@@ -92,7 +92,9 @@ TRANSFORMATION_REGISTRY: dict[OperationType, TransformationSpec] = {
             d["parameters"]["column"],
             d["parameters"]["condition"],
             d["parameters"].get("value", ""),
+            d["parameters"].get("numeric_text"),
         ),
+        new_input_guard=True,
     ),
     OperationType.sort: TransformationSpec(
         func="apply_sort",

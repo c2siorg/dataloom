@@ -258,6 +258,60 @@ class TestRevertEndpointRegressions:
         assert reverted["columns"] == expected_columns
         assert read_table_safe(committed_working_path(project)).columns.tolist() == expected_columns
 
+    def test_revert_keeps_rows_of_contains_filter_recorded_before_numeric_text(self, client, db, test_user, tmp_path):
+        """A contains filter logged before numeric_text existed must restore the rows it kept then."""
+        original_path = tmp_path / "stock.csv"
+        copy_path = tmp_path / "stock_copy.csv"
+        pd.DataFrame({"id": [1, 2, 3, 4], "qty": [15, 20, None, 33]}).to_csv(original_path, index=False)
+        shutil.copy2(original_path, copy_path)
+
+        project = create_project(db, "Old Filter", str(copy_path), "Recorded contains filter", owner_id=test_user.id)
+        db.add(
+            models.ProjectChangeLog(
+                project_id=project.project_id,
+                action_type="filter",
+                action_details={"parameters": {"column": "qty", "condition": "contains", "value": "0"}},
+                timestamp=datetime.now(UTC),
+            )
+        )
+        db.commit()
+        checkpoint = create_checkpoint(db, project.project_id, "saved before the fix")
+        save_table_safe(pd.DataFrame({"mutated": [1]}), project.file_path)
+
+        response = client.post(f"/projects/{project.project_id}/revert", params={"checkpoint_id": str(checkpoint.id)})
+
+        assert response.status_code == 200, response.text
+        # "15.0", "20.0" and "33.0" all contained a 0 when this step was recorded.
+        assert read_table_safe(committed_working_path(project))["id"].tolist() == [1, 2, 4]
+
+    def test_revert_of_new_contains_filter_matches_what_was_applied(self, client, db, test_user, tmp_path):
+        """A contains filter applied now is logged with numeric_text and restores the same rows."""
+        original_path = tmp_path / "stock.csv"
+        copy_path = tmp_path / "stock_copy.csv"
+        pd.DataFrame({"id": [1, 2, 3, 4], "qty": [15, 20, None, 33]}).to_csv(original_path, index=False)
+        shutil.copy2(original_path, copy_path)
+        project = create_project(db, "New Filter", str(copy_path), "Fresh contains filter", owner_id=test_user.id)
+
+        applied = client.post(
+            f"/projects/{project.project_id}/transform",
+            json={"operation_type": "filter", "parameters": {"column": "qty", "condition": "contains", "value": "0"}},
+        )
+        assert applied.status_code == 200, applied.text
+        assert read_table_safe(committed_working_path(project))["id"].tolist() == [2]
+
+        log = db.query(models.ProjectChangeLog).filter_by(project_id=project.project_id).one()
+        assert log.action_details["parameters"]["numeric_text"] == "display"
+
+        saved = client.post(f"/projects/{project.project_id}/save", params={"commit_message": "after the fix"})
+        assert saved.status_code == 200, saved.text
+        checkpoint = get_checkpoints(db, project.project_id)[0]
+        save_table_safe(pd.DataFrame({"mutated": [1]}), project.file_path)
+
+        response = client.post(f"/projects/{project.project_id}/revert", params={"checkpoint_id": str(checkpoint.id)})
+
+        assert response.status_code == 200, response.text
+        assert read_table_safe(committed_working_path(project))["id"].tolist() == [2]
+
     def test_revert_restores_working_file_on_database_commit_failure(self, client, db, test_user, tmp_path):
         """Working file must be preserved if database commit fails during revert."""
         original_path = tmp_path / "data.csv"
