@@ -24,6 +24,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import Mock
 
 import pandas as pd
 import pytest
@@ -279,7 +280,7 @@ def _async_route_offload_offenders() -> list[str]:
         "store_added_file",
         "_read_upload_df",
         "_preview_append",
-        "_append_and_log",
+        "_commit_new_file_append",
         # helpers that block on the per-project lock
         "project_read_lock",
         "project_write_lock",
@@ -450,7 +451,7 @@ def test_locks_are_released_from_the_registry():
 
 
 def _append_fixture(monkeypatch):
-    """Wire _append_and_log onto an in-memory 'file' shared by both callers."""
+    """Wire _commit_new_file_append onto an in-memory 'file' shared by both callers."""
     project = models.Project(
         project_id=uuid.uuid4(),
         name="append-fixture",
@@ -477,6 +478,10 @@ def _append_fixture(monkeypatch):
     def _save(df, _path):
         state["current"] = df.copy()
 
+    monkeypatch.setattr(project_files, "ensure_no_active_exclusive_job", lambda *_: None)
+    monkeypatch.setattr(
+        project_files, "create_project_file", lambda *args, **kwargs: models.ProjectFile(id=uuid.uuid4())
+    )
     monkeypatch.setattr(project_files, "read_project_df", _read_working_copy)
     monkeypatch.setattr(project_files, "read_table_safe", _read_stored)
     monkeypatch.setattr(project_files, "commit_undoable_change", lambda _db, _project, df, _entries: _save(df, None))
@@ -484,7 +489,7 @@ def _append_fixture(monkeypatch):
 
 
 def test_concurrent_appends_for_same_project_do_not_lose_rows(monkeypatch):
-    """_append_and_log is a read-modify-write and must hold the exclusive lock.
+    """_commit_new_file_append is a read-modify-write and must hold the exclusive lock.
 
     Unlocked, the second append reads the pre-append working copy while the
     first one is still mid-flight, so its save discards the first one's rows.
@@ -492,7 +497,7 @@ def test_concurrent_appends_for_same_project_do_not_lose_rows(monkeypatch):
     project, state, first_read = _append_fixture(monkeypatch)
 
     def _call():
-        return project_files._append_and_log(object(), project, "stored.csv", "stored.csv", uuid.uuid4(), 1, 50)
+        return project_files._commit_new_file_append(Mock(), project, Path("stored.csv"), "stored.csv", 1, 50)
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         first = executor.submit(_call)
@@ -519,7 +524,7 @@ def test_reader_waits_for_an_in_flight_append(tmp_path):
     allow_finish = threading.Event()
 
     def _slow_append():
-        # Stand in for _append_and_log's body: the lock is what is under test.
+        # Stand in for _commit_new_file_append's body: the lock is what is under test.
         with project_write_lock(project.project_id):
             path.write_text("")
             write_started.set()
