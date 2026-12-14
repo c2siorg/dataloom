@@ -52,6 +52,30 @@ class TestClipNumericFunctionality:
         assert result["count"].tolist() == [2.5, 5.0, 8.5]
         assert pd.api.types.is_float_dtype(result["count"])
 
+    def test_integer_column_with_bound_beyond_dtype_range(self):
+        """A finite bound past the integer range clamps to that bound as float."""
+        df = pd.DataFrame({"count": [1, 2]})
+        result = clip_numeric(df, column="count", lower=1e30)
+        assert result["count"].tolist() == [1e30, 1e30]
+        assert pd.api.types.is_float_dtype(result["count"])
+
+        result = clip_numeric(df, column="count", upper=-1e30)
+        assert result["count"].tolist() == [-1e30, -1e30]
+        assert pd.api.types.is_float_dtype(result["count"])
+
+    def test_small_integer_column_bound_does_not_wrap(self):
+        """Clamping int8 values up to 300 must not wrap around to 44."""
+        df = pd.DataFrame({"count": pd.array([1, 2], dtype="int8")})
+        result = clip_numeric(df, column="count", lower=300)
+        assert result["count"].tolist() == [300.0, 300.0]
+
+    def test_integer_column_with_harmless_huge_bound_keeps_dtype(self):
+        """A huge bound that clamps nothing leaves values and dtype alone."""
+        df = pd.DataFrame({"count": [1, 2]})
+        result = clip_numeric(df, column="count", lower=-1e30, upper=1e30)
+        assert result["count"].tolist() == [1, 2]
+        assert pd.api.types.is_integer_dtype(result["count"])
+
     def test_nullable_int64_with_na(self):
         """Verify clipping preserves nullable Int64 dtype and NA values."""
         df = pd.DataFrame({"val": pd.Series([10, None, 50, 100], dtype="Int64")})
@@ -230,7 +254,8 @@ class TestPipelineAndHttpLifecycle:
 
         payload = {"clip_numeric_params": {"column": "val", "lower": 0.0, "upper": 100.0}}
         args = spec.build_args(payload)
-        assert args == ("val", 0.0, 100.0, None)
+        # A step recorded before the version marker existed replays as version 1.
+        assert args == ("val", 0.0, 100.0, None, 1)
 
     def test_pipeline_replay_apply_logged_transformation(self, sample_numeric_df: pd.DataFrame):
         """Verify apply_logged_transformation re-applies clipping cleanly."""
@@ -238,10 +263,27 @@ class TestPipelineAndHttpLifecycle:
         result = apply_logged_transformation(sample_numeric_df, OperationType.clipNumeric, details)
         assert result["val"].tolist() == [0.0, 0.0, 50.0, 50.0, 50.0]
 
+    def test_legacy_recorded_step_replays_wrapped_result(self):
+        """A pre-fix clip step restores the rows it originally saved."""
+        df = pd.DataFrame({"count": pd.Series([1, 2], dtype="int8")})
+        details = {"clip_numeric_params": {"column": "count", "lower": 300.0}}
+        result = apply_logged_transformation(df, OperationType.clipNumeric, details, replay=True)
+        assert result["count"].tolist() == [44, 44]
+        assert result["count"].dtype == "int8"
+
+    def test_new_recorded_step_replays_promoted_result(self):
+        """A step recorded with the current version restores the bound itself."""
+        assert ClipNumericParams(column="count", lower=300.0).version == 2
+        df = pd.DataFrame({"count": pd.Series([1, 2], dtype="int8")})
+        details = {"clip_numeric_params": {"column": "count", "lower": 300.0, "version": 2}}
+        result = apply_logged_transformation(df, OperationType.clipNumeric, details, replay=True)
+        assert result["count"].tolist() == [300.0, 300.0]
+
     def test_operation_summary_formatting(self):
         """Verify operation_summary outputs clean human-readable parameter summary."""
-        details = {"clip_numeric_params": {"column": "score", "lower": 10.0, "upper": 90.0}}
+        details = {"clip_numeric_params": {"column": "score", "lower": 10.0, "upper": 90.0, "version": 2}}
         summary = operation_summary(OperationType.clipNumeric, details)
+        assert "version" not in summary
         assert "column: score" in summary
         assert "lower: 10.0" in summary
         assert "upper: 90.0" in summary
@@ -298,3 +340,26 @@ class TestPipelineAndHttpLifecycle:
         assert redo_resp.status_code == 200
         get_redone = client.get(f"/projects/get/{project_id}")
         assert get_redone.json()["rows"][0][score_idx] == 0.0
+
+    def test_http_integer_column_with_huge_bound(self, client: TestClient, monkeypatch: pytest.MonkeyPatch):
+        """A huge finite bound on an integer column previews instead of 500ing."""
+        monkeypatch.setattr("os.fsync", lambda fd: None)
+        csv_content = "id,count\n1,10\n2,20\n"
+        files = {"file": ("counts.csv", io.BytesIO(csv_content.encode("utf-8")), "text/csv")}
+        data = {"projectName": "Clip Huge Bound", "projectDescription": "Clipping test"}
+        upload_resp = client.post("/projects/upload", files=files, data=data)
+        assert upload_resp.status_code == 200
+        project_id = upload_resp.json()["project_id"]
+
+        preview_resp = client.post(
+            f"/projects/{project_id}/transform",
+            params={"preview": "true"},
+            json={
+                "operation_type": "clipNumeric",
+                "clip_numeric_params": {"column": "count", "lower": 1e30},
+            },
+        )
+        assert preview_resp.status_code == 200
+        count_idx = preview_resp.json()["columns"].index("count")
+        assert preview_resp.json()["rows"][0][count_idx] == 1e30
+        assert preview_resp.json()["rows"][1][count_idx] == 1e30
