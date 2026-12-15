@@ -17,7 +17,14 @@ from app.utils.security import QUERY_PARSE_ERROR_DETAIL, prepare_query_expressio
 logger = get_logger(__name__)
 
 
-def apply_filter(df: pd.DataFrame, column: str, condition: str, value: str = "") -> pd.DataFrame:
+def apply_filter(
+    df: pd.DataFrame,
+    column: str,
+    condition: str,
+    value: str = "",
+    *,
+    include_na_in_neq: bool = True,
+) -> pd.DataFrame:
     """Filter DataFrame rows by a column condition.
 
     Automatically casts value to float for numeric columns.
@@ -30,6 +37,9 @@ def apply_filter(df: pd.DataFrame, column: str, condition: str, value: str = "")
             'not_contains', 'starts_with', 'ends_with', 'is_empty', 'is_not_empty'.
         value: The comparison value (as string, cast if needed; unused for
             'is_empty' and 'is_not_empty').
+        include_na_in_neq: Whether ``!=`` preserves ``pd.NA`` rows on nullable
+            non-string columns. Historical change-log replays recorded before
+            this fix pass ``False`` so saved checkpoints keep their original rows.
 
     Returns:
         Filtered DataFrame.
@@ -85,17 +95,17 @@ def apply_filter(df: pd.DataFrame, column: str, condition: str, value: str = "")
         "=": lambda col, val: (
             df[col.notna() & (col.astype(str).str.lower() == val.lower())]
             if pd.api.types.is_string_dtype(col) or pd.api.types.is_object_dtype(col)
-            else df[col == val]
+            else df[(col == val).fillna(False)]
         ),
         "!=": lambda col, val: (
             df[col.isna() | (col.astype(str).str.lower() != val.lower())]
             if pd.api.types.is_string_dtype(col) or pd.api.types.is_object_dtype(col)
-            else df[col != val]
+            else (df[(col != val).fillna(True)] if include_na_in_neq else df[col != val])
         ),
-        ">": lambda col, val: df[col > val],
-        "<": lambda col, val: df[col < val],
-        ">=": lambda col, val: df[col >= val],
-        "<=": lambda col, val: df[col <= val],
+        ">": lambda col, val: df[(col > val).fillna(False)],
+        "<": lambda col, val: df[(col < val).fillna(False)],
+        ">=": lambda col, val: df[(col >= val).fillna(False)],
+        "<=": lambda col, val: df[(col <= val).fillna(False)],
         "contains": lambda col, val: df[
             col.notna() & col.astype(str).str.contains(val, na=False, case=False, regex=False)
         ],

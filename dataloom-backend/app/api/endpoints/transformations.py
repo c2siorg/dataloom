@@ -96,7 +96,8 @@ def _transform_project(
         )
 
         if not preview and not is_noop_cell_edit:
-            commit_undoable_change(db, project, result_df, [(operation_type, transformation_input.dict())])
+            action_details = ts.stamp_action_details(operation_type, transformation_input.dict())
+            commit_undoable_change(db, project, result_df, [(operation_type, action_details)])
 
         response_df, pagination = paginate_dataframe(result_df, page, page_size)
 
