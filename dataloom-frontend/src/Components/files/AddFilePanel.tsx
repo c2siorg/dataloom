@@ -17,12 +17,12 @@ import useUploadLimits from "../../hooks/useUploadLimits";
 import FormErrorAlert from "../common/FormErrorAlert";
 import UploadProgress from "../common/UploadProgress";
 import { ACCEPTED_EXTENSIONS, uploadLimitError, validateFile } from "../../utils/fileUtils";
+import { getErrorMessage } from "../../utils/errorUtils";
 import Button from "../common/Button";
 
 const ACCEPT_ATTR = ACCEPTED_EXTENSIONS.join(",");
 
-const errorDetail = (err: unknown, fallback: string): string =>
-  (err as { response?: { data?: { detail?: string } } }).response?.data?.detail || fallback;
+const errorDetail = (err: unknown, fallback: string): string => getErrorMessage(err, fallback);
 
 /**
  * Docked panel for appending more files to the current project.
@@ -141,7 +141,7 @@ const AddFilePanel = ({ projectId, onClose }: { projectId: string; onClose: () =
   };
 
   const afterAppend = async (message: string, response: AppendResult) => {
-    updateData(response.columns, response.rows, { resetColumnOrder: false });
+    updateData(response.columns, response.rows, { dtypes: response.dtypes });
     setPaginationData(response);
     refreshLogs();
     await loadInventory();

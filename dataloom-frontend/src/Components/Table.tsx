@@ -279,7 +279,7 @@ const Table = ({ projectId, showColumnProfiles = false }: TableProps) => {
             backendIndex = 0;
           } else {
             const displayDataIndex = index - 1;
-            const baseIndex = columnOrder[displayDataIndex] as number;
+            const baseIndex = safeOrder[displayDataIndex] ?? displayDataIndex;
             backendIndex = position === "before" ? baseIndex : baseIndex + 1;
           }
           const response = await applyTransform({
@@ -337,7 +337,7 @@ const Table = ({ projectId, showColumnProfiles = false }: TableProps) => {
 
         try {
           const displayDataIndex = index - 1;
-          const backendIndex = columnOrder[displayDataIndex] as number; // Normalized index
+          const backendIndex = safeOrder[displayDataIndex] ?? displayDataIndex; // Normalized index
           const response = await applyTransform({
             operation_type: RENAME_COLUMN,
             rename_col_params: { col_index: backendIndex, new_name: newName },
@@ -367,7 +367,7 @@ const Table = ({ projectId, showColumnProfiles = false }: TableProps) => {
 
     try {
       const displayDataIndex = index - 1;
-      const backendIndex = columnOrder[displayDataIndex] as number; // Normalized index
+      const backendIndex = safeOrder[displayDataIndex] ?? displayDataIndex; // Normalized index
       const response = await applyTransform({
         operation_type: DELETE_COLUMN,
         del_col_params: { index: backendIndex },
@@ -709,7 +709,11 @@ const Table = ({ projectId, showColumnProfiles = false }: TableProps) => {
                         } ${isSerialNumber ? "w-16 sticky left-0 z-10 bg-surface" : "bg-surface"}`}
                         style={isSerialNumber ? undefined : fixedWidth}
                         aria-colindex={columnWindow ? columnIndex + 1 : undefined}
-                        onContextMenu={(e) => open(e, { type: "column", columnIndex })}
+                        onContextMenu={(e) => {
+                          if (!isPreviewMode) {
+                            open(e, { type: "column", columnIndex });
+                          }
+                        }}
                       >
                         {!isSerialNumber && dtypes[column] ? (
                           // empty className strips DtypeBadge's default ml-1.5 so the

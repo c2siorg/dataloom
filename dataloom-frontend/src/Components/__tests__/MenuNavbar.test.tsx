@@ -205,7 +205,7 @@ describe("MenuNavbar", () => {
       expect(await screen.findByText("Last transformation redone!")).toBeInTheDocument();
       expect(mockRedo).toHaveBeenCalledWith("p1", 2, 10);
       expect(mocks.closePanel).toHaveBeenCalled();
-      expect(mocks.updateData).toHaveBeenCalledWith(["a"], [[1]], { resetColumnOrder: false });
+      expect(mocks.updateData).toHaveBeenCalledWith(["a"], [[1]], { dtypes: { a: "int" } });
       expect(mocks.setPaginationData).toHaveBeenCalledWith(PROJECT_PAGE);
       expect(mocks.refreshLogs).toHaveBeenCalled();
     });
@@ -296,7 +296,10 @@ describe("MenuNavbar", () => {
         expect(mocks.resetProject).toHaveBeenCalledWith("p1", 2, 10);
       });
 
-      expect(mocks.updateData).toHaveBeenCalledWith(["a"], [[1]], { resetColumnOrder: true });
+      expect(mocks.updateData).toHaveBeenCalledWith(["a"], [[1]], {
+        dtypes: { a: "int" },
+        resetColumnOrder: true,
+      });
       expect(mocks.setPaginationData).toHaveBeenCalledWith(PROJECT_PAGE);
       expect(mocks.refreshLogs).toHaveBeenCalled();
       expect(mocks.refreshCheckpoints).toHaveBeenCalled();

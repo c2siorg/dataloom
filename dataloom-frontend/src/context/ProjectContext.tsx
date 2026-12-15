@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { getProjectDetails, type CellValue, type TransformationInput } from "../api";
+import { getErrorMessage } from "../utils/errorUtils";
 import { clampPageSize, DEFAULT_PAGE_SIZE } from "../utils/pagination";
 
 export type { CellValue };
@@ -157,15 +158,15 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   });
 
   useEffect(() => {
-    if (!projectId || columns.length === 0) return;
+    if (!projectId || columns.length === 0 || isPreviewMode) return;
     const currentOrder = columnOrders[projectId];
-    if (!currentOrder || currentOrder.length === 0) {
+    if (!currentOrder || currentOrder.length !== columns.length) {
       setColumnOrders((prev) => ({
         ...prev,
         [projectId]: columns.map((_, index) => index),
       }));
     }
-  }, [projectId, columns, columnOrders]);
+  }, [projectId, columns, columnOrders, isPreviewMode]);
 
   useEffect(() => {
     try {
@@ -224,8 +225,9 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       } catch (err) {
         if (!isCurrentRequest()) return;
 
-        const apiError = err as { response?: { data?: { detail?: string } }; message?: string };
-        setError(apiError.response?.data?.detail || apiError.message || null);
+        const apiMessage = (err as { message?: string })?.message || "";
+        const detail = getErrorMessage(err, apiMessage);
+        setError(detail || null);
       } finally {
         if (isCurrentRequest()) setLoading(false);
       }
@@ -400,13 +402,13 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
 
   const setColumnOrder = useCallback(
     (order: number[]) => {
-      if (!projectId) return;
+      if (!projectId || isPreviewMode) return;
       setColumnOrders((prev) => ({
         ...prev,
         [projectId]: order,
       }));
     },
-    [projectId],
+    [projectId, isPreviewMode],
   );
 
   const deleteProjectOrder = useCallback((projectId: string) => {

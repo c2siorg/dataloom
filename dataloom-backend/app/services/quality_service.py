@@ -24,6 +24,7 @@ import re
 import time
 from typing import Any
 
+import numpy as np
 import pandas as pd
 import regex
 
@@ -186,18 +187,23 @@ def detect_outliers(
         non_null = series.dropna()
         if len(non_null) < MIN_OUTLIER_SAMPLE:
             continue
-        if method == "iqr":
-            q1, q3 = non_null.quantile([0.25, 0.75]).tolist()
-            iqr = q3 - q1
-            if iqr == 0:
-                continue
-            mask = (series < q1 - sensitivity * iqr) | (series > q3 + sensitivity * iqr)
-        else:
-            mean, std = non_null.mean(), non_null.std()
-            if not std or pd.isna(std):
-                continue
-            mask = ((series - mean) / std).abs() > sensitivity
-        mask = mask.fillna(False)
+        numeric_values = series.to_numpy(dtype="float64", na_value=np.nan)
+        finite_mask = np.isfinite(numeric_values)
+        is_inf = pd.Series(~finite_mask, index=series.index) & series.notna()
+        finite_non_null = series[finite_mask]
+
+        mask = is_inf
+        if not finite_non_null.empty:
+            if method == "iqr":
+                q1, q3 = finite_non_null.quantile([0.25, 0.75]).tolist()
+                iqr = q3 - q1
+                if iqr != 0:
+                    mask = is_inf | (series < q1 - sensitivity * iqr) | (series > q3 + sensitivity * iqr)
+            else:
+                mean, std = finite_non_null.mean(), finite_non_null.std()
+                if std and not pd.isna(std):
+                    mask = is_inf | (((series - mean) / std).abs() > sensitivity)
+        mask = mask.fillna(False).astype(bool)
         count = int(mask.sum())
         if count == 0:
             continue
@@ -225,7 +231,7 @@ def detect_type_mismatches(df: pd.DataFrame) -> list[dict[str, Any]]:
     (dateutil happily parses "30" as a date, which would be a false positive).
     """
     issues = []
-    for column in df.select_dtypes(include=["object"]).columns:
+    for column in df.select_dtypes(include=["object", "string"]).columns:
         series = _coerce_sentinels(df[column])
         non_null = series.dropna()
         total = len(non_null)
@@ -373,7 +379,7 @@ def detect_inconsistent_formats(df: pd.DataFrame) -> list[dict[str, Any]]:
     (MEDIUM). Each is cheap to fix but silently splits groups, bars, and joins.
     """
     issues = []
-    for column in df.select_dtypes(include=["object"]).columns:
+    for column in df.select_dtypes(include=["object", "string"]).columns:
         series = _coerce_sentinels(df[column])
         strings = series.dropna().map(str)
         if strings.empty:
