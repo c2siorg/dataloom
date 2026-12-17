@@ -159,6 +159,13 @@ const Table = ({ projectId, showColumnProfiles = false }: TableProps) => {
     setPreviewLoading(false);
   }, [projectId]);
 
+  useLayoutEffect(
+    () => () => {
+      previewRequestIdRef.current += 1;
+    },
+    [],
+  );
+
   // Per-column profiles for the "Columns" toggle. dataVersion is the change
   // signal (bumped on any content edit), so cached profiles refresh after a
   // transform or cell edit but survive pagination.
