@@ -111,7 +111,13 @@ describe("usePreviewSave project navigation", () => {
     vi.mocked(transformProject).mockResolvedValueOnce(
       {} as Awaited<ReturnType<typeof transformProject>>,
     );
-    vi.mocked(getProjectDetails).mockResolvedValueOnce({
+    let resolveRefresh!: (value: Awaited<ReturnType<typeof getProjectDetails>>) => void;
+    vi.mocked(getProjectDetails).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveRefresh = resolve;
+      }),
+    );
+    const refreshedProject = {
       project_id: "project-a",
       filename: "project-a.csv",
       file_path: "project-a.csv",
@@ -123,7 +129,7 @@ describe("usePreviewSave project navigation", () => {
       page_size: 50,
       total_rows: 1,
       total_pages: 1,
-    } as Awaited<ReturnType<typeof getProjectDetails>>);
+    } as Awaited<ReturnType<typeof getProjectDetails>>;
     const { result } = renderHook(useSaveAndProject, { wrapper });
 
     act(() => result.current.project.setProjectInfo("project-a"));
@@ -144,7 +150,22 @@ describe("usePreviewSave project navigation", () => {
       });
     });
 
-    await act(async () => result.current.save.handleSave());
+    const initialLogsToken = result.current.historyTokens.logsToken;
+    const initialDataVersion = result.current.project.dataVersion;
+    let savePromise!: Promise<void>;
+    act(() => {
+      savePromise = result.current.save.handleSave();
+    });
+    await waitFor(() => expect(getProjectDetails).toHaveBeenCalledOnce());
+
+    // confirmPreview clears the pending transform before the project refresh resolves.
+    expect(result.current.project.isPreviewMode).toBe(false);
+    expect(result.current.project.pendingTransform).toBeNull();
+
+    await act(async () => {
+      resolveRefresh(refreshedProject);
+      await savePromise;
+    });
 
     expect(transformProject).toHaveBeenCalledWith(
       "project-a",
@@ -155,6 +176,72 @@ describe("usePreviewSave project navigation", () => {
     expect(result.current.project.previewSnapshot).toBeNull();
     expect(result.current.project.pendingTransform).toBeNull();
     expect(result.current.project.rows).toEqual([["saved"]]);
+    expect(result.current.project.dataVersion).toBe(initialDataVersion + 1);
+    expect(result.current.historyTokens.logsToken).toBe(initialLogsToken + 1);
+    expect(mockOnClose).toHaveBeenCalledOnce();
+  });
+
+  it("lets a newer same-project save supersede an older in-flight save", async () => {
+    let resolveFirst!: (value: Awaited<ReturnType<typeof transformProject>>) => void;
+    let resolveSecond!: (value: Awaited<ReturnType<typeof transformProject>>) => void;
+    vi.mocked(transformProject)
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveSecond = resolve;
+        }),
+      );
+    vi.mocked(getProjectDetails).mockResolvedValueOnce({
+      project_id: "project-a",
+      filename: "project-a.csv",
+      file_path: "project-a.csv",
+      row_count: 1,
+      columns: ["A"],
+      rows: [["saved by newer operation"]],
+      dtypes: { A: "string" },
+      page: 1,
+      page_size: 50,
+      total_rows: 1,
+      total_pages: 1,
+    } as Awaited<ReturnType<typeof getProjectDetails>>);
+    const { result } = renderHook(useSaveAndProject, { wrapper });
+
+    act(() => result.current.project.setProjectInfo("project-a"));
+    act(() => {
+      result.current.project.setIsPreviewMode(true);
+      result.current.project.setPendingTransform({
+        projectId: "project-a",
+        payload: { operation_type: "filter" },
+      });
+    });
+    const initialLogsToken = result.current.historyTokens.logsToken;
+    let firstSave!: Promise<void>;
+    let secondSave!: Promise<void>;
+    act(() => {
+      firstSave = result.current.save.handleSave();
+      secondSave = result.current.save.handleSave();
+    });
+
+    await act(async () => {
+      resolveFirst({} as Awaited<ReturnType<typeof transformProject>>);
+      await firstSave;
+    });
+
+    expect(result.current.project.isPreviewMode).toBe(true);
+    expect(getProjectDetails).not.toHaveBeenCalled();
+    expect(mockOnClose).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveSecond({} as Awaited<ReturnType<typeof transformProject>>);
+      await secondSave;
+    });
+
+    expect(result.current.project.rows).toEqual([["saved by newer operation"]]);
+    expect(result.current.historyTokens.logsToken).toBe(initialLogsToken + 1);
     expect(mockOnClose).toHaveBeenCalledOnce();
   });
 
@@ -212,6 +299,7 @@ describe("usePreviewSave project navigation", () => {
     const { result } = renderHook(useSaveAndProject, { wrapper });
 
     act(() => result.current.project.setProjectInfo("project-a"));
+    act(() => result.current.project.updateData(["A"], [["original A"]]));
     act(() =>
       result.current.project.setPendingTransform({
         projectId: "project-a",
@@ -260,6 +348,7 @@ describe("usePreviewSave project navigation", () => {
       }),
     );
     const initialLogsToken = result.current.historyTokens.logsToken;
+    const initialDataVersion = result.current.project.dataVersion;
     let savePromise!: Promise<void>;
     act(() => {
       savePromise = result.current.save.handleSave();
@@ -273,6 +362,7 @@ describe("usePreviewSave project navigation", () => {
         payload: { operation_type: "sort" },
       }),
     );
+    act(() => result.current.project.updateData(["B"], [["current B"]]));
 
     await act(async () => {
       resolveRefresh({
@@ -292,6 +382,11 @@ describe("usePreviewSave project navigation", () => {
     });
 
     expect(result.current.historyTokens.logsToken).toBe(initialLogsToken);
+    expect(result.current.project.projectId).toBe("project-b");
+    expect(result.current.project.columns).toEqual(["B"]);
+    expect(result.current.project.rows).toEqual([["current B"]]);
+    expect(result.current.project.dataVersion).toBe(initialDataVersion + 1);
+    expect(result.current.project.pendingTransform?.projectId).toBe("project-b");
     expect(mockOnClose).not.toHaveBeenCalled();
   });
 
