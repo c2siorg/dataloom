@@ -1,5 +1,5 @@
 import { useParams } from "react-router-dom";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { useProjectContext } from "../context/ProjectContext";
 import { ActiveJobProvider, useActiveJob } from "../context/ActiveJobContext";
 import { getProjectMeta } from "../api";
@@ -93,7 +93,7 @@ export function ProjectLoader({ projectId }: { projectId: string }) {
   const writeJobActive = useRef(false);
   writeJobActive.current = activeWriteJob !== null;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (projectId) setProjectInfo(projectId);
   }, [projectId, setProjectInfo]);
 
@@ -125,7 +125,7 @@ export default function DataScreen() {
   return (
     <div className="flex flex-col h-full overflow-hidden">
       <WorkspaceTabsProvider projectId={projectId} initialTabs={INITIAL_TABS}>
-        <PanelProvider>
+        <PanelProvider projectId={projectId}>
           <HistoryRefreshProvider>
             <ActiveJobProvider projectId={projectId}>
               <ProjectLoader projectId={projectId} />

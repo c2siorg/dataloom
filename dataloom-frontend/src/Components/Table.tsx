@@ -1,6 +1,14 @@
 import ContextMenu from "./ContextMenu";
 import { useContextMenu } from "../hooks/useContextMenu";
-import { useState, useMemo, useRef, type ReactNode, type KeyboardEvent, useCallback } from "react";
+import {
+  useState,
+  useMemo,
+  useRef,
+  useLayoutEffect,
+  type ReactNode,
+  type KeyboardEvent,
+  useCallback,
+} from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -141,6 +149,22 @@ const Table = ({ projectId, showColumnProfiles = false }: TableProps) => {
   const sortCriteria = sortCriteriaOf(pendingTransform?.payload);
   const headerSort = sortCriteria?.length === 1 ? sortCriteria[0] : undefined;
   const previewRequestIdRef = useRef(0);
+  const currentProjectIdRef = useRef(projectId);
+  const previousProjectIdRef = useRef(projectId);
+  currentProjectIdRef.current = projectId;
+  useLayoutEffect(() => {
+    if (previousProjectIdRef.current === projectId) return;
+    previousProjectIdRef.current = projectId;
+    previewRequestIdRef.current += 1;
+    setPreviewLoading(false);
+  }, [projectId]);
+
+  useLayoutEffect(
+    () => () => {
+      previewRequestIdRef.current += 1;
+    },
+    [],
+  );
 
   // Per-column profiles for the "Columns" toggle. dataVersion is the change
   // signal (bumped on any content edit), so cached profiles refresh after a
@@ -475,7 +499,7 @@ const Table = ({ projectId, showColumnProfiles = false }: TableProps) => {
 
   const fetchPreviewPage = useCallback(
     async (targetPage: number, targetPageSize: number) => {
-      if (!pendingTransform) return;
+      if (!pendingTransform || pendingTransform.projectId !== currentProjectIdRef.current) return;
 
       const requestId = ++previewRequestIdRef.current;
 
@@ -498,7 +522,10 @@ const Table = ({ projectId, showColumnProfiles = false }: TableProps) => {
         };
 
         // Ignore stale responses from older requests.
-        if (requestId !== previewRequestIdRef.current) {
+        if (
+          requestId !== previewRequestIdRef.current ||
+          currentProjectIdRef.current !== pendingTransform.projectId
+        ) {
           return;
         }
 
@@ -510,7 +537,10 @@ const Table = ({ projectId, showColumnProfiles = false }: TableProps) => {
         });
       } catch {
         // Ignore errors from stale requests.
-        if (requestId !== previewRequestIdRef.current) {
+        if (
+          requestId !== previewRequestIdRef.current ||
+          currentProjectIdRef.current !== pendingTransform.projectId
+        ) {
           return;
         }
 
@@ -520,7 +550,10 @@ const Table = ({ projectId, showColumnProfiles = false }: TableProps) => {
         });
       } finally {
         // Only the latest request controls the loading state.
-        if (requestId === previewRequestIdRef.current) {
+        if (
+          requestId === previewRequestIdRef.current &&
+          currentProjectIdRef.current === pendingTransform.projectId
+        ) {
           setPreviewLoading(false);
         }
       }
