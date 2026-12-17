@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useCallback, useLayoutEffect, useRef } from "react";
 import { transformProject } from "../api";
 import { useProjectContext } from "../context/ProjectContext";
 import { useHistoryRefresh } from "../context/HistoryRefreshContext";
@@ -17,23 +17,25 @@ interface PreviewSaveOptions {
  * use `saving` to disable UI while the request is in flight.
  */
 const usePreviewSave = ({ clearError, handleError, onClose }: PreviewSaveOptions) => {
-  const {
-    projectId,
-    confirmPreview,
-    refreshProject,
-    markDataChanged,
-    pageSize,
-    pendingTransform,
-  } = useProjectContext();
+  const { projectId, confirmPreview, refreshProject, markDataChanged, pageSize, pendingTransform } =
+    useProjectContext();
   const { refreshLogs } = useHistoryRefresh();
   const [saving, setSaving] = useState(false);
   const isActiveRef = useRef(true);
   const currentProjectIdRef = useRef(projectId);
-  const currentPendingTransformRef = useRef(pendingTransform);
+  const previousProjectIdRef = useRef(projectId);
+  const saveOperationSequenceRef = useRef(0);
+  const currentSaveOperationRef = useRef<number | null>(null);
   currentProjectIdRef.current = projectId;
-  currentPendingTransformRef.current = pendingTransform;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (previousProjectIdRef.current === projectId) return;
+    previousProjectIdRef.current = projectId;
+    currentSaveOperationRef.current = null;
+    setSaving(false);
+  }, [projectId]);
+
+  useLayoutEffect(() => {
     isActiveRef.current = true;
     return () => {
       isActiveRef.current = false;
@@ -47,48 +49,42 @@ const usePreviewSave = ({ clearError, handleError, onClose }: PreviewSaveOptions
       pendingTransform.projectId !== currentProjectIdRef.current
     )
       return;
+    const savedProjectId = pendingTransform.projectId;
+    const operationToken = ++saveOperationSequenceRef.current;
+    currentSaveOperationRef.current = operationToken;
+    const isCurrentOperation = () =>
+      isActiveRef.current &&
+      currentProjectIdRef.current === savedProjectId &&
+      currentSaveOperationRef.current === operationToken;
+
     setSaving(true);
     clearError();
     try {
-      await transformProject(pendingTransform.projectId, pendingTransform.payload, {
-        preview: false,
-      });
-      if (
-        !isActiveRef.current ||
-        currentProjectIdRef.current !== pendingTransform.projectId ||
-        currentPendingTransformRef.current !== pendingTransform
-      )
-        return;
-      await refreshProject(pendingTransform.projectId, 1, pageSize);
-      if (
-        !isActiveRef.current ||
-        currentProjectIdRef.current !== pendingTransform.projectId ||
-        currentPendingTransformRef.current !== pendingTransform
-      )
-        return;
+      await transformProject(savedProjectId, pendingTransform.payload, { preview: false });
+      if (!isCurrentOperation()) return;
+
       confirmPreview();
+      await refreshProject(savedProjectId, 1, pageSize);
+      if (!isCurrentOperation()) return;
+
       markDataChanged();
       // Persisting the transform adds a log entry.
       refreshLogs();
       onClose();
     } catch (err) {
-      if (
-        isActiveRef.current &&
-        currentProjectIdRef.current === pendingTransform.projectId &&
-        currentPendingTransformRef.current === pendingTransform
-      ) {
-        handleError(err);
-      }
+      if (isCurrentOperation()) handleError(err);
     } finally {
-      if (isActiveRef.current) {
+      if (isActiveRef.current && currentSaveOperationRef.current === operationToken) {
+        currentSaveOperationRef.current = null;
         setSaving(false);
       }
     }
   }, [
     pendingTransform,
     isActiveRef,
-    currentPendingTransformRef,
     currentProjectIdRef,
+    saveOperationSequenceRef,
+    currentSaveOperationRef,
     clearError,
     confirmPreview,
     refreshProject,
