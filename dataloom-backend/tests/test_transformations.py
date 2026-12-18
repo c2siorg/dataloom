@@ -164,6 +164,44 @@ class TestFilter:
         assert len(result) == 1
         assert result.iloc[0]["c"] == "a.b"
 
+    def test_filter_contains_float_column_with_missing_value(self):
+        """An empty cell makes the column float; 15 should still match as "15", not "15.0"."""
+        df = pd.DataFrame({"id": [1, 2, 3, 4], "qty": [15, 27, None, 33]})
+        assert len(apply_filter(df, "qty", "contains", "0")) == 0
+        assert len(apply_filter(df, "qty", "contains", ".")) == 0
+        result = apply_filter(df, "qty", "contains", "3")
+        assert result["id"].tolist() == [4]
+
+    def test_filter_contains_keeps_real_decimals(self):
+        df = pd.DataFrame({"price": [10.5, 20.0, None, 30.05]})
+        result = apply_filter(df, "price", "contains", ".")
+        assert result["price"].tolist() == [10.5, 30.05]
+
+    def test_filter_other_text_conditions_match_whole_numbers_as_displayed(self):
+        df = pd.DataFrame({"id": [1, 2, 3, 4], "qty": [15, 27, None, 33]})
+        assert apply_filter(df, "qty", "not_contains", "0")["id"].tolist() == [1, 2, 3, 4]
+        assert apply_filter(df, "qty", "ends_with", "0").empty
+        assert apply_filter(df, "qty", "ends_with", "5")["id"].tolist() == [1]
+        assert apply_filter(df, "qty", "starts_with", "3")["id"].tolist() == [4]
+
+    def test_filter_replay_without_numeric_text_keeps_old_float_text(self):
+        """A step recorded before numeric_text existed still matches against "15.0" on replay."""
+        df = pd.DataFrame({"id": [1, 2, 3, 4], "qty": [15, 27, None, 33]})
+        old = apply_filter(df, "qty", "contains", "0", None, validate_new_input=False)
+        assert old["id"].tolist() == [1, 2, 4]
+        new = apply_filter(df, "qty", "contains", "0", "display", validate_new_input=False)
+        assert new.empty
+
+    def test_filter_parameters_stamp_numeric_text_for_text_conditions(self):
+        for cond in ("contains", "not_contains", "starts_with", "ends_with"):
+            assert FilterParameters(column="qty", condition=cond, value="0").numeric_text == "display"
+            # A client cannot switch it off.
+            assert (
+                FilterParameters(column="qty", condition=cond, value="0", numeric_text=None).numeric_text == "display"
+            )
+        assert FilterParameters(column="qty", condition=">", value="0").numeric_text is None
+        assert FilterParameters(column="qty", condition="is_empty").numeric_text is None
+
     def test_filter_invalid_condition(self, sample_df):
         with pytest.raises(TransformationError, match="Unsupported"):
             apply_filter(sample_df, "name", "invalid", "Alice")
@@ -472,6 +510,20 @@ class TestApplyLoggedTransformationFilterSort:
         replayed = apply_logged_transformation(df, "filter", {"parameters": params})
         direct = apply_filter(df, params["column"], condition, params.get("value", ""))
         pd.testing.assert_frame_equal(replayed, direct)
+
+    def test_recorded_contains_filter_replays_as_recorded(self):
+        """Restoring a checkpoint must not change which rows an old contains filter kept."""
+        df = pd.DataFrame({"id": [1, 2, 3, 4], "qty": [15, 27, None, 33]})
+        old_details = {"parameters": {"column": "qty", "condition": "contains", "value": "0"}}
+        new_details = FilterParameters(column="qty", condition="contains", value="0").model_dump()
+
+        replayed_old = apply_logged_transformation(df, "filter", old_details, replay=True)
+        assert replayed_old["id"].tolist() == [1, 2, 4]
+
+        replayed_new = apply_logged_transformation(df, "filter", {"parameters": new_details}, replay=True)
+        assert replayed_new.empty
+
+        assert apply_logged_transformation(df, "filter", old_details).empty
 
     def test_sort_replay_matches_apply_sort(self, sample_df):
         details = {"sort_params": {"column": "age", "ascending": False}}

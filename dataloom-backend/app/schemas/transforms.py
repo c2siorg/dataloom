@@ -3,7 +3,7 @@
 import math
 import uuid
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, FiniteFloat, field_validator, model_validator
 
@@ -11,6 +11,12 @@ from app.schemas.enums import AggFunc, DropDup, FillStrategy, FilterCondition, O
 
 _VALUELESS_FILTER_CONDITIONS = {FilterCondition.IS_EMPTY, FilterCondition.IS_NOT_EMPTY}
 _EMPTY_STRING_ALLOWED_CONDITIONS = {FilterCondition.EQ, FilterCondition.NEQ}
+_TEXT_MATCH_FILTER_CONDITIONS = {
+    FilterCondition.CONTAINS,
+    FilterCondition.NOT_CONTAINS,
+    FilterCondition.STARTS_WITH,
+    FilterCondition.ENDS_WITH,
+}
 
 
 class FilterParameters(BaseModel):
@@ -19,9 +25,13 @@ class FilterParameters(BaseModel):
     column: str
     condition: FilterCondition
     value: str = ""
+    numeric_text: Literal["display"] | None = None
 
     @model_validator(mode="after")
     def validate_value_for_condition(self):
+        # Set by the server, never taken from the client: it is logged with the
+        # step so a replay knows the step matched whole numbers as displayed.
+        self.numeric_text = "display" if self.condition in _TEXT_MATCH_FILTER_CONDITIONS else None
         if self.condition in _VALUELESS_FILTER_CONDITIONS:
             return self
         if "value" not in self.model_fields_set:
