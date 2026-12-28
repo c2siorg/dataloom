@@ -501,7 +501,6 @@ def change_cell_value(
         ):
             inferred = pd.to_numeric(df[column_name], errors="raise")
             df[column_name] = inferred
-
     return df
 
 

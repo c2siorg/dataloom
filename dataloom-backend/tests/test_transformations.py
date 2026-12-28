@@ -636,6 +636,13 @@ class TestChangeCellValue:
         assert result.iloc[0]["age"] == 31
         assert pd.api.types.is_integer_dtype(result["age"].dtype)
 
+    def test_text_cell_edit_preserves_leading_zero_identifiers(self):
+        df = pd.DataFrame({"id": pd.Series(["001", "002", "003"], dtype="string")})
+
+        result = change_cell_value(df, 1, 1, "004")
+
+        assert result["id"].tolist() == ["001", "004", "003"]
+
     def test_int_cell_with_fractional_string_promotes_column_to_object(
         self,
         sample_df,
