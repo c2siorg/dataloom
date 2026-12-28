@@ -207,6 +207,11 @@ class TestFilter:
         details = {"parameters": {"column": "qty", "condition": "contains", "value": "0", "numeric_text": "display"}}
         assert operation_summary("filter", details) == "column: qty, condition: contains, value: 0"
 
+    def test_filter_contains_numeric_whole_values_supports_old_float_text(self):
+        df = pd.DataFrame({"qty": [1.0, 2.5, None]})
+        assert apply_filter(df, "qty", "contains", "1.0").index.tolist() == [0]
+        assert apply_filter(df, "qty", "contains", "1").index.tolist() == [0]
+
     def test_filter_invalid_condition(self, sample_df):
         with pytest.raises(TransformationError, match="Unsupported"):
             apply_filter(sample_df, "name", "invalid", "Alice")
