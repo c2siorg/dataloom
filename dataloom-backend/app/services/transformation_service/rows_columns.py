@@ -499,7 +499,6 @@ def change_cell_value(
             )
         ):
             df[column_name] = pd.to_numeric(df[column_name], errors="raise")
-
     return df
 
 

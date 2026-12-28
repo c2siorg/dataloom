@@ -392,7 +392,8 @@ def export_project(
     sanitize = target_fmt.extension in SPREADSHEET_EXPORT_EXTENSIONS
     working_path = committed_working_path(project)
     native = (
-        not sanitize
+        source_fmt.extension != ".parquet"
+        and not sanitize
         and target_fmt.extension == source_fmt.extension
         and Path(working_path).suffix.lower() == target_fmt.extension
         and target_fmt.extension != ".parquet"
