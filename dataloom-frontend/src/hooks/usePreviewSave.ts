@@ -17,8 +17,16 @@ interface PreviewSaveOptions {
  * use `saving` to disable UI while the request is in flight.
  */
 const usePreviewSave = ({ clearError, handleError, onClose }: PreviewSaveOptions) => {
-  const { projectId, confirmPreview, refreshProject, markDataChanged, pageSize, pendingTransform } =
-    useProjectContext();
+  const {
+    projectId,
+    projectSessionId,
+    confirmPreview,
+    refreshProject,
+    markDataChanged,
+    isCurrentProjectSession,
+    pageSize,
+    pendingTransform,
+  } = useProjectContext();
   const { refreshLogs } = useHistoryRefresh();
   const [saving, setSaving] = useState(false);
   const isActiveRef = useRef(true);
@@ -50,29 +58,30 @@ const usePreviewSave = ({ clearError, handleError, onClose }: PreviewSaveOptions
     )
       return;
     const savedProjectId = pendingTransform.projectId;
+    const savedSessionId = projectSessionId;
     const operationToken = ++saveOperationSequenceRef.current;
     currentSaveOperationRef.current = operationToken;
-    const isCurrentOperation = () =>
-      isActiveRef.current &&
+    const isCurrentProjectOperation = () =>
       currentProjectIdRef.current === savedProjectId &&
-      currentSaveOperationRef.current === operationToken;
+      currentSaveOperationRef.current === operationToken &&
+      isCurrentProjectSession(savedProjectId, savedSessionId);
 
     setSaving(true);
     clearError();
     try {
       await transformProject(savedProjectId, pendingTransform.payload, { preview: false });
-      if (!isCurrentOperation()) return;
+      if (!isCurrentProjectOperation()) return;
 
-      confirmPreview();
+      if (!confirmPreview(savedProjectId, savedSessionId)) return;
       await refreshProject(savedProjectId, 1, pageSize);
-      if (!isCurrentOperation()) return;
+      if (!isCurrentProjectSession(savedProjectId, savedSessionId)) return;
 
-      markDataChanged();
+      markDataChanged(savedProjectId, savedSessionId);
       // Persisting the transform adds a log entry.
       refreshLogs();
-      onClose();
+      if (isActiveRef.current) onClose();
     } catch (err) {
-      if (isCurrentOperation()) handleError(err);
+      if (isActiveRef.current && isCurrentProjectOperation()) handleError(err);
     } finally {
       if (isActiveRef.current && currentSaveOperationRef.current === operationToken) {
         currentSaveOperationRef.current = null;
@@ -89,6 +98,8 @@ const usePreviewSave = ({ clearError, handleError, onClose }: PreviewSaveOptions
     confirmPreview,
     refreshProject,
     markDataChanged,
+    isCurrentProjectSession,
+    projectSessionId,
     pageSize,
     onClose,
     handleError,

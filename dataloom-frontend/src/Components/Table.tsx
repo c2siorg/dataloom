@@ -149,6 +149,7 @@ const Table = ({ projectId, showColumnProfiles = false }: TableProps) => {
   const sortCriteria = sortCriteriaOf(pendingTransform?.payload);
   const headerSort = sortCriteria?.length === 1 ? sortCriteria[0] : undefined;
   const previewRequestIdRef = useRef(0);
+  const mountedRef = useRef(true);
   const currentProjectIdRef = useRef(projectId);
   const previousProjectIdRef = useRef(projectId);
   currentProjectIdRef.current = projectId;
@@ -159,12 +160,13 @@ const Table = ({ projectId, showColumnProfiles = false }: TableProps) => {
     setPreviewLoading(false);
   }, [projectId]);
 
-  useLayoutEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       previewRequestIdRef.current += 1;
-    },
-    [],
-  );
+    };
+  }, []);
 
   // Per-column profiles for the "Columns" toggle. dataVersion is the change
   // signal (bumped on any content edit), so cached profiles refresh after a
@@ -473,16 +475,31 @@ const Table = ({ projectId, showColumnProfiles = false }: TableProps) => {
 
     const ascending = headerSort?.column !== column;
     const payload = { operation_type: SORT, sort_params: { criteria: [{ column, ascending }] } };
+    const requestId = ++previewRequestIdRef.current;
+    const requestProjectId = projectId;
     setPreviewLoading(true);
     try {
       const res = await transformProject(projectId, payload, { preview: true, page: 1, pageSize });
+      if (
+        !mountedRef.current ||
+        requestId !== previewRequestIdRef.current ||
+        currentProjectIdRef.current !== requestProjectId
+      ) {
+        return;
+      }
       enterPreviewMode(res.columns, res.rows, res.dtypes, { projectId, payload }, res);
       // The Sort panel carries Save Changes and Cancel for the pending preview.
       openPanel("SortForm");
     } catch {
-      setToast({ message: "Failed to sort column. Please try again.", type: "error" });
+      if (
+        mountedRef.current &&
+        requestId === previewRequestIdRef.current &&
+        currentProjectIdRef.current === requestProjectId
+      ) {
+        setToast({ message: "Failed to sort column. Please try again.", type: "error" });
+      }
     } finally {
-      setPreviewLoading(false);
+      if (mountedRef.current && requestId === previewRequestIdRef.current) setPreviewLoading(false);
     }
   };
 

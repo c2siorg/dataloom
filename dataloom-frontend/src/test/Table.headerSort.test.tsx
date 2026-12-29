@@ -107,6 +107,44 @@ describe("Table header sort", () => {
     expect(openPanel).not.toHaveBeenCalled();
   });
 
+  it("ignores a header sort response from the first A workspace after A to B to A navigation", async () => {
+    let resolveSort!: (value: {
+      columns: string[];
+      rows: unknown[][];
+      dtypes: Record<string, string>;
+    }) => void;
+    (transformProject as Mock).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveSort = resolve;
+      }),
+    );
+    const view = render(
+      <ToastProvider>
+        <Table projectId="p1" />
+      </ToastProvider>,
+    );
+
+    fireEvent.click(amount());
+    expect(transformProject).toHaveBeenCalledOnce();
+    view.rerender(
+      <ToastProvider>
+        <Table projectId="p2" />
+      </ToastProvider>,
+    );
+    view.rerender(
+      <ToastProvider>
+        <Table projectId="p1" />
+      </ToastProvider>,
+    );
+
+    await act(async () => {
+      resolveSort({ columns: ["Amount"], rows: [["stale"]], dtypes: { Amount: "string" } });
+    });
+
+    expect(mockContext.enterPreviewMode).not.toHaveBeenCalled();
+    expect(openPanel).not.toHaveBeenCalled();
+  });
+
   it("stays inert while another form's preview is pending", () => {
     mockContext.isPreviewMode = true;
     mockContext.pendingTransform = { projectId: "p1", payload: { operation_type: "filter" } };

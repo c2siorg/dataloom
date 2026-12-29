@@ -1,4 +1,13 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 interface PanelContextValue {
   /** Name of the open side panel (e.g. "FilterForm", "Logs"), or null if none. */
@@ -22,9 +31,17 @@ export function usePanel(): PanelContextValue {
 }
 
 /** Tracks which side panel (transform form, Logs, Checkpoints) is open in the workspace. */
-function PanelStateProvider({ children }: { children: ReactNode }) {
+function PanelStateProvider({ children, projectId }: { children: ReactNode; projectId?: string }) {
   const [activePanel, setActivePanel] = useState<string | null>(null);
   const [panelProps, setPanelProps] = useState<Record<string, unknown> | undefined>(undefined);
+  const previousProjectIdRef = useRef(projectId);
+
+  useLayoutEffect(() => {
+    if (previousProjectIdRef.current === projectId) return;
+    previousProjectIdRef.current = projectId;
+    setActivePanel(null);
+    setPanelProps(undefined);
+  }, [projectId]);
 
   const openPanel = useCallback((name: string, initialValues?: Record<string, unknown>) => {
     setActivePanel(name);
@@ -47,7 +64,7 @@ function PanelStateProvider({ children }: { children: ReactNode }) {
   return <PanelContext.Provider value={value}>{children}</PanelContext.Provider>;
 }
 
-/** Remounts project-specific panels and form state when the workspace changes. */
+/** Tracks the active side panel and clears it when the workspace project changes. */
 export function PanelProvider({
   children,
   projectId,
@@ -55,5 +72,5 @@ export function PanelProvider({
   children: ReactNode;
   projectId?: string;
 }) {
-  return <PanelStateProvider key={projectId ?? "default"}>{children}</PanelStateProvider>;
+  return <PanelStateProvider projectId={projectId}>{children}</PanelStateProvider>;
 }

@@ -1,8 +1,9 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getProjectDetails, transformProject } from "../api";
 import { HistoryRefreshProvider, useHistoryRefreshTokens } from "../context/HistoryRefreshContext";
+import { PanelProvider, usePanel } from "../context/PanelContext";
 import { ProjectProvider, useProjectContext } from "../context/ProjectContext";
 import usePreviewSave from "../hooks/usePreviewSave";
 
@@ -72,6 +73,55 @@ function NavigationHarness() {
       <button onClick={() => setSelectedProject("project-b")}>Navigate to B</button>
       <output data-testid="pending-transform">{project.pendingTransform?.projectId}</output>
       {selectedProject === "project-a" && <SavePanel />}
+    </>
+  );
+}
+
+function SavePanelLifecycleHarness() {
+  const { activePanel, closePanel, openPanel } = usePanel();
+  const project = useProjectContext();
+  const { setProjectInfo, updateData, enterPreviewMode } = project;
+  const seededRef = useRef(false);
+  const previewSeededRef = useRef(false);
+  useEffect(() => {
+    if (!seededRef.current) {
+      seededRef.current = true;
+      setProjectInfo("project-a");
+      updateData(["A"], [["original"]]);
+      return;
+    }
+    if (previewSeededRef.current) return;
+    previewSeededRef.current = true;
+    enterPreviewMode(
+      ["A"],
+      [["preview"]],
+      { A: "string" },
+      { projectId: "project-a", payload: { operation_type: "filter" } },
+    );
+  }, [setProjectInfo, updateData, enterPreviewMode]);
+
+  return (
+    <>
+      <button onClick={() => openPanel("SavePanel")}>Open save panel</button>
+      {activePanel === "SavePanel" && <SavePanelWithClose onClose={closePanel} />}
+      <output data-testid="saved-rows">{JSON.stringify(project.rows)}</output>
+      <output data-testid="preview-state">{String(project.isPreviewMode)}</output>
+    </>
+  );
+}
+
+function SavePanelWithClose({ onClose }: { onClose: () => void }) {
+  const { handleSave } = usePreviewSave({ clearError: vi.fn(), handleError: vi.fn(), onClose });
+  return (
+    <>
+      <button
+        onClick={() => {
+          lateSavePromise = handleSave();
+        }}
+      >
+        Save changes
+      </button>
+      <button onClick={onClose}>Close panel</button>
     </>
   );
 }
@@ -289,6 +339,49 @@ describe("usePreviewSave project navigation", () => {
     expect(getProjectDetails).not.toHaveBeenCalled();
   });
 
+  it("does not clear a new Project A preview when an earlier A save finishes after A to B to A", async () => {
+    let resolveSave!: (value: Awaited<ReturnType<typeof transformProject>>) => void;
+    vi.mocked(transformProject).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveSave = resolve;
+      }),
+    );
+    const { result } = renderHook(useSaveAndProject, { wrapper });
+    act(() => {
+      result.current.project.setProjectInfo("project-a");
+      result.current.project.setPendingTransform({
+        projectId: "project-a",
+        payload: { operation_type: "filter" },
+      });
+    });
+
+    let savePromise!: Promise<void>;
+    act(() => {
+      savePromise = result.current.save.handleSave();
+    });
+    act(() => result.current.project.setProjectInfo("project-b"));
+    act(() => result.current.project.setProjectInfo("project-a"));
+    act(() => {
+      result.current.project.setIsPreviewMode(true);
+      result.current.project.setPendingTransform({
+        projectId: "project-a",
+        payload: { operation_type: "sort" },
+      });
+    });
+
+    await act(async () => {
+      resolveSave({} as Awaited<ReturnType<typeof transformProject>>);
+      await savePromise;
+    });
+
+    expect(result.current.project.isPreviewMode).toBe(true);
+    expect(result.current.project.pendingTransform).toEqual({
+      projectId: "project-a",
+      payload: { operation_type: "sort" },
+    });
+    expect(getProjectDetails).not.toHaveBeenCalled();
+  });
+
   it("does not report a failed Project A save after navigating to Project B", async () => {
     let rejectSave!: (reason: Error) => void;
     vi.mocked(transformProject).mockReturnValueOnce(
@@ -421,5 +514,50 @@ describe("usePreviewSave project navigation", () => {
 
     expect(screen.getByTestId("pending-transform")).toHaveTextContent("project-b");
     expect(getProjectDetails).not.toHaveBeenCalled();
+  });
+
+  it("refreshes persisted project state when the panel closes during save", async () => {
+    let resolveSave!: (value: Awaited<ReturnType<typeof transformProject>>) => void;
+    vi.mocked(transformProject).mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveSave = resolve;
+      }),
+    );
+    vi.mocked(getProjectDetails).mockResolvedValueOnce({
+      project_id: "project-a",
+      filename: "project-a.csv",
+      file_path: "project-a.csv",
+      row_count: 1,
+      columns: ["A"],
+      rows: [["saved"]],
+      dtypes: { A: "string" },
+      page: 1,
+      page_size: 50,
+      total_rows: 1,
+      total_pages: 1,
+    } as Awaited<ReturnType<typeof getProjectDetails>>);
+    render(
+      <ProjectProvider>
+        <PanelProvider projectId="project-a">
+          <HistoryRefreshProvider>
+            <SavePanelLifecycleHarness />
+          </HistoryRefreshProvider>
+        </PanelProvider>
+      </ProjectProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Open save panel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
+    expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveSave({} as Awaited<ReturnType<typeof transformProject>>);
+      await lateSavePromise;
+    });
+
+    await waitFor(() => expect(screen.getByTestId("saved-rows")).toHaveTextContent('[["saved"]]'));
+    expect(screen.getByTestId("preview-state")).toHaveTextContent("false");
+    expect(getProjectDetails).toHaveBeenCalledWith("project-a", 1, 50);
   });
 });
