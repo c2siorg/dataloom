@@ -9,8 +9,8 @@ describe("ProjectContext setProjectInfo", () => {
     );
     const { result } = renderHook(() => useProjectContext(), { wrapper });
 
+    act(() => result.current.setProjectInfo("proj-a", "Project A"));
     act(() => {
-      result.current.setProjectInfo("proj-a", "Project A");
       result.current.updateData(["col1"], [["val1"]], { dtypes: { col1: "str" } });
       result.current.setPaginationData({ page: 4, total_rows: 200, total_pages: 4 });
       result.current.enterPreviewMode(["col1"], [["filtered"]], undefined, {

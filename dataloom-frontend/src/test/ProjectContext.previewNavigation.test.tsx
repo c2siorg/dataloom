@@ -106,4 +106,28 @@ describe("ProjectContext preview state across project navigation", () => {
     expect(result.current.previewSnapshot).toBeNull();
     expect(result.current.pendingTransform).toBeNull();
   });
+
+  it("rejects a preview callback retained by an earlier A workspace session", () => {
+    const { result } = renderHook(() => useProjectContext(), { wrapper });
+    act(() => result.current.setProjectInfo("project-a"));
+    const enterPreviewFromFirstA = result.current.enterPreviewMode;
+
+    act(() => result.current.setProjectInfo("project-b"));
+    act(() => result.current.setProjectInfo("project-a"));
+    act(() => result.current.updateData(["A"], [["current A"]]));
+
+    act(() => {
+      enterPreviewFromFirstA(
+        ["Stale"],
+        [["stale preview"]],
+        {},
+        { projectId: "project-a", payload: { operation_type: "filter" } },
+      );
+    });
+
+    expect(result.current.columns).toEqual(["A"]);
+    expect(result.current.rows).toEqual([["current A"]]);
+    expect(result.current.isPreviewMode).toBe(false);
+    expect(result.current.pendingTransform).toBeNull();
+  });
 });

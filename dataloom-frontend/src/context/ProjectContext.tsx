@@ -68,7 +68,7 @@ export interface ProjectContextValue {
    * (e.g. by a background job) and reloaded through `refreshProject`, which
    * does not bump it on its own.
    */
-  markDataChanged: () => void;
+  markDataChanged: (expectedProjectId?: string, expectedSessionId?: number) => void;
   updateData: (columns: string[], rows: CellValue[][], options?: UpdateDataOptions) => void;
   setProjectInfo: (id: string | null, name?: string) => void;
   setPaginationData: (paginationInfo: PaginationInfo) => void;
@@ -92,7 +92,9 @@ export interface ProjectContextValue {
     paginationInfo?: PaginationInfo,
   ) => void;
   cancelPreview: () => void;
-  confirmPreview: () => void;
+  confirmPreview: (expectedProjectId?: string, expectedSessionId?: number) => boolean;
+  isCurrentProjectSession: (id: string, sessionId: number) => boolean;
+  projectSessionId: number;
   setColumnOrder: (order: number[]) => void;
 }
 
@@ -114,6 +116,7 @@ export function useProjectContext() {
 export function ProjectProvider({ children }: { children: ReactNode }) {
   const [projectId, setProjectId] = useState<string | null>(null);
   const selectedProjectIdRef = useRef<string | null>(null);
+  const projectSessionIdRef = useRef(0);
   const refreshSequenceRef = useRef(0);
   const [projectName, setProjectName] = useState("");
   const [columns, setColumns] = useState<string[]>([]);
@@ -233,7 +236,20 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     [projectId, page, pageSize],
   );
 
-  const markDataChanged = useCallback(() => setDataVersion((v) => v + 1), []);
+  const isCurrentProjectSession = useCallback(
+    (id: string, sessionId: number) =>
+      selectedProjectIdRef.current === id && projectSessionIdRef.current === sessionId,
+    [],
+  );
+  const markDataChanged = useCallback((expectedProjectId?: string, expectedSessionId?: number) => {
+    if (
+      expectedProjectId &&
+      (selectedProjectIdRef.current !== expectedProjectId ||
+        (expectedSessionId !== undefined && projectSessionIdRef.current !== expectedSessionId))
+    )
+      return;
+    setDataVersion((v) => v + 1);
+  }, []);
 
   const updateData = useCallback(
     (newColumns: string[], newRows: CellValue[][], options: UpdateDataOptions = {}) => {
@@ -262,6 +278,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const setProjectInfo = useCallback((id: string | null, name?: string) => {
     if (selectedProjectIdRef.current !== id) {
       selectedProjectIdRef.current = id;
+      projectSessionIdRef.current += 1;
       refreshSequenceRef.current += 1;
       setLoading(false);
       setColumns([]);
@@ -384,11 +401,33 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     setIsPreviewMode(false);
   }, [previewSnapshot]);
 
-  const confirmPreview = useCallback(() => {
+  const confirmPreview = useCallback((expectedProjectId?: string, expectedSessionId?: number) => {
+    if (
+      expectedProjectId &&
+      (selectedProjectIdRef.current !== expectedProjectId ||
+        (expectedSessionId !== undefined && projectSessionIdRef.current !== expectedSessionId))
+    )
+      return false;
     setPreviewSnapshot(null);
     setPendingTransform(null);
     setIsPreviewMode(false);
+    return true;
   }, []);
+
+  const currentProjectSessionId = projectSessionIdRef.current;
+  const enterPreviewModeForSession = useCallback(
+    (
+      previewColumns: string[],
+      previewRows: CellValue[][],
+      previewDtypes?: Record<string, string>,
+      transformInfo?: PendingTransform | null,
+      paginationInfo?: PaginationInfo,
+    ) => {
+      if (projectSessionIdRef.current !== currentProjectSessionId) return;
+      enterPreviewMode(previewColumns, previewRows, previewDtypes, transformInfo, paginationInfo);
+    },
+    [currentProjectSessionId, enterPreviewMode],
+  );
 
   const columnOrder = useMemo(() => {
     if (!projectId || !columnOrders[projectId]) return [];
@@ -421,6 +460,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
     <ProjectContext.Provider
       value={{
         projectId,
+        projectSessionId: currentProjectSessionId,
         projectName,
         columns,
         rows,
@@ -437,6 +477,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         pageSize,
         refreshProject,
         markDataChanged,
+        isCurrentProjectSession,
         updateData,
         setProjectInfo,
         setPaginationData,
@@ -446,7 +487,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
         setIsPreviewMode,
         setPreviewSnapshot,
         setPendingTransform,
-        enterPreviewMode,
+        enterPreviewMode: enterPreviewModeForSession,
         updatePreviewPage,
         cancelPreview,
         confirmPreview,

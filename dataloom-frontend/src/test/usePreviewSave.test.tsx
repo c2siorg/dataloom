@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import usePreviewSave from "../hooks/usePreviewSave";
 
-const mockConfirmPreview = vi.fn();
+const mockConfirmPreview = vi.fn(() => true);
 const mockRefreshProject = vi.fn().mockResolvedValue(undefined);
 const mockMarkDataChanged = vi.fn();
 const mockRefreshLogs = vi.fn();
@@ -19,9 +19,11 @@ vi.mock("../api", () => ({
 vi.mock("../context/ProjectContext", () => ({
   useProjectContext: () => ({
     projectId: "proj-1",
+    projectSessionId: 1,
     confirmPreview: mockConfirmPreview,
     refreshProject: mockRefreshProject,
     markDataChanged: mockMarkDataChanged,
+    isCurrentProjectSession: (id: string, sessionId: number) => id === "proj-1" && sessionId === 1,
     pageSize: 50,
     pendingTransform: mockPendingTransform,
   }),
@@ -50,7 +52,7 @@ describe("usePreviewSave", () => {
       { operation_type: "filter" },
       { preview: false },
     );
-    expect(mockConfirmPreview).toHaveBeenCalledTimes(1);
+    expect(mockConfirmPreview).toHaveBeenCalledWith("proj-1", 1);
     expect(mockRefreshProject).toHaveBeenCalledWith("proj-1", 1, 50);
     expect(mockMarkDataChanged).toHaveBeenCalledTimes(1);
     expect(mockRefreshLogs).toHaveBeenCalledTimes(1);
