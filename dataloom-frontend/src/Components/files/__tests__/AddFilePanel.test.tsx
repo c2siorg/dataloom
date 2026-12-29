@@ -105,7 +105,7 @@ describe("AddFilePanel", () => {
       expect(addFileToProject).toHaveBeenCalledWith("p1", expect.any(File), 1, 50, uploadOptions),
     );
     expect(updateData).toHaveBeenCalledWith(["name", "age", "city"], [["Dana", null, "Paris"]], {
-      resetColumnOrder: false,
+      dtypes: undefined,
     });
     expect(setPaginationData).toHaveBeenCalledWith(
       expect.objectContaining({ total_rows: 5, page: 1, page_size: 50 }),
@@ -154,7 +154,7 @@ describe("AddFilePanel", () => {
     fireEvent.click(reappend);
 
     await waitFor(() => expect(reappendProjectFile).toHaveBeenCalledWith("p1", "f1", 1, 50));
-    expect(updateData).toHaveBeenCalledWith(["name"], [["Dana"]], { resetColumnOrder: false });
+    expect(updateData).toHaveBeenCalledWith(["name"], [["Dana"]], { dtypes: undefined });
     expect(showToast).toHaveBeenCalledWith('Re-appended "feb.csv".', "success");
   });
 

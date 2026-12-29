@@ -254,20 +254,33 @@ class TestPrepareFormulaExpressionPowerBounds:
     def test_comparison_exponent_allowed_in_formula(self):
         assert prepare_formula_expression("2 ** (1 < 2)", ["x"]) == "2 ** (1 < 2)"
 
+
+class TestStringRepetitionBounds:
+    """Reject constant string repetitions that would allocate giant strings."""
+
     def test_small_string_repetition_passes(self):
         assert prepare_query_expression('city == "a" * 3', ["city"]) == 'city == "a" * 3'
+        assert prepare_query_expression('city == "a" * True', ["city"]) == 'city == "a" * True'
+        assert prepare_formula_expression('"a" * 3', ["city"]) == '"a" * 3'
 
     def test_string_repetition_at_cap_passes(self):
         assert prepare_query_expression('city == "a" * 100000', ["city"]) == 'city == "a" * 100000'
+        assert prepare_formula_expression('"a" * 100000', ["city"]) == '"a" * 100000'
 
     def test_huge_string_repetition_blocked(self):
         with pytest.raises(HTTPException) as exc_info:
             prepare_query_expression('city == "a" * 100001', ["city"])
         assert "100000" in exc_info.value.detail
 
+        with pytest.raises(HTTPException) as exc_info:
+            prepare_formula_expression('"a" * 100001', ["city"])
+        assert "100000" in exc_info.value.detail
+
     def test_power_folded_repetition_blocked(self):
         with pytest.raises(HTTPException):
             prepare_query_expression('city == "a" * 10 ** 9', ["city"])
+        with pytest.raises(HTTPException):
+            prepare_formula_expression('"a" * 10 ** 9', ["city"])
 
     def test_subtraction_folded_repetition_blocked(self):
         # 10 ** 9 - 1 folds to a value just under a billion; it must still
@@ -279,14 +292,70 @@ class TestPrepareFormulaExpressionPowerBounds:
     def test_nested_repetition_blocked(self):
         with pytest.raises(HTTPException):
             prepare_query_expression('city == ("a" * 1000) * 101', ["city"])
+        with pytest.raises(HTTPException):
+            prepare_formula_expression('("a" * 1000) * 101', ["city"])
 
     def test_reversed_repetition_blocked(self):
         with pytest.raises(HTTPException):
             prepare_query_expression('city == 100001 * "a"', ["city"])
+        with pytest.raises(HTTPException):
+            prepare_formula_expression('100001 * "a"', ["city"])
 
     def test_concatenated_repetitions_blocked(self):
         with pytest.raises(HTTPException):
             prepare_query_expression('city == "a" * 60000 + "b" * 60000', ["city"])
+        with pytest.raises(HTTPException):
+            prepare_formula_expression('"a" * 60000 + "b" * 60000', ["city"])
+
+    @pytest.mark.parametrize(
+        "expr",
+        [
+            'city == "a" * (True * 1000000000)',
+            'city == "a" * (1000000000 | 0)',
+            'city == "a" * (1000000000 & 1000000000)',
+            'city == "a" * (~-100000001)',
+            'city == "a" * (1000000000 and 1000000000)',
+            'city == "a" * (1000000000 or 1)',
+        ],
+    )
+    def test_query_string_repetition_bypass_variants_blocked(self, expr):
+        with pytest.raises(HTTPException):
+            prepare_query_expression(expr, ["city"])
+
+    @pytest.mark.parametrize(
+        "expr",
+        [
+            '"a" * (True * 1000000000)',
+            '"a" * (1000000000 and 1000000000)',
+            '"a" * (1000000000 or 1)',
+        ],
+    )
+    def test_formula_string_repetition_bypass_variants_blocked(self, expr):
+        with pytest.raises(HTTPException):
+            prepare_formula_expression(expr, ["city"])
+
+    def test_backtick_in_column_name_blocked(self):
+        evil_col = "a` or @pd.read_csv('/etc/passwd') or `b"
+        with pytest.raises(HTTPException) as exc_info:
+            prepare_query_expression(f"{evil_col} > 0", [evil_col])
+        assert exc_info.value.status_code == 400
+
+        with pytest.raises(HTTPException) as exc_info:
+            prepare_formula_expression(f"{evil_col} + 1", [evil_col])
+        assert exc_info.value.status_code == 400
+
+    def test_keyword_column_does_not_corrupt_longer_identifier(self):
+        assert prepare_query_expression("origin > 1", ["origin", "in"]) == "origin > 1"
+        assert prepare_formula_expression("origin * 2", ["origin", "in"]) == "origin * 2"
+
+    def test_formula_placeholder_not_replaced_inside_string_literal(self):
+        from app.utils.security import _swap_placeholders_outside_literals
+
+        result = _swap_placeholders_outside_literals(
+            '_dataloom_col_0 + "_dataloom_col_0"',
+            {"_dataloom_col_0": "`unit cost`"},
+        )
+        assert result == '`unit cost` + "_dataloom_col_0"'
 
 
 class TestResolveUploadPath:

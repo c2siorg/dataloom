@@ -267,4 +267,16 @@ describe("Table Context Menu Actions", () => {
       );
     });
   });
+
+  it("blocks context menu on dtype header cells during preview mode", () => {
+    mockContext.isPreviewMode = true;
+    renderTable();
+
+    const headers = screen.getAllByRole("columnheader");
+    // Second header row holds the dtype cells (index 5 = first data column).
+    expect(headers.length).toBeGreaterThan(5);
+    fireEvent.contextMenu(headers[5]!);
+
+    expect(screen.queryByRole("menuitem", { name: "Add Column Before" })).not.toBeInTheDocument();
+  });
 });

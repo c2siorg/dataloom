@@ -33,7 +33,10 @@ class PipelineCreateRequest(BaseModel):
     def name_must_not_be_blank(cls, v: str) -> str:
         if not v or not v.strip():
             raise ValueError("Pipeline name must not be empty")
-        return v.strip()
+        stripped = v.strip()
+        if len(stripped) > 200:
+            raise ValueError("Pipeline name must not exceed 200 characters")
+        return stripped
 
     @field_validator("steps")
     @classmethod

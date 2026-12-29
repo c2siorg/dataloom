@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { compareCheckpoint, type DatasetComparison } from "../../api";
+import { getErrorMessage } from "../../utils/errorUtils";
 import Button from "../common/Button";
 import Modal from "../common/Modal";
 
@@ -61,10 +62,8 @@ export default function DatasetComparisonModal({
         if (requestId.current === id) setComparison(result);
       } catch (err: unknown) {
         if (requestId.current !== id || controller.signal.aborted) return;
-        const apiError = err as { response?: { data?: { detail?: string } }; message?: string };
         setError(
-          apiError.response?.data?.detail ||
-            "Unable to compare this checkpoint with the current dataset.",
+          getErrorMessage(err, "Unable to compare this checkpoint with the current dataset."),
         );
       } finally {
         if (requestId.current === id) setLoading(false);

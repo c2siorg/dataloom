@@ -699,6 +699,29 @@ describe("HomeScreen - Upload flow", () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
+  it("keeps the modal and inputs intact and formats 422 array errors when upload fails", async () => {
+    vi.mocked(api.uploadProject).mockRejectedValue({
+      response: {
+        data: {
+          detail: [{ msg: "Project name is required" }],
+        },
+      },
+    });
+
+    await openModal();
+    fillDetails();
+    selectFile("sales.csv");
+    await waitFor(() => expect(screen.getByTestId("submit-project")).toBeEnabled());
+
+    fireEvent.click(screen.getByTestId("submit-project"));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Project name is required");
+    expect(screen.getByTestId("project-modal")).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Sales Analysis Q1")).toBeInTheDocument();
+    expect(screen.getByText("sales.csv")).toBeInTheDocument();
+  });
+
   it("clears the form when the modal is cancelled", async () => {
     await openModal();
     fillDetails();

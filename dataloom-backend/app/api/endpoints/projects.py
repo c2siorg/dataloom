@@ -391,7 +391,10 @@ def export_project(
     try:
         with project_read_lock(project.project_id):
             if native:
-                shutil.copyfile(committed_working_path(project), tmp_path)
+                try:
+                    shutil.copyfile(committed_working_path(project), tmp_path)
+                except FileNotFoundError as exc:
+                    raise HTTPException(status_code=404, detail="Project data file not found") from exc
             else:
                 df = read_table_safe(committed_working_path(project))
         if not native:

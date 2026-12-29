@@ -526,3 +526,11 @@ class TestAnalyzeMergeJsonSafeSamples:
             assert isinstance(dumped, str)
             assert len(result["sample_unmatched_left_keys"]) == 1
             assert len(result["sample_unmatched_right_keys"]) == 1
+
+    def test_merge_dataframes_with_existing_key_left_column_succeeds(self):
+        """Pre-existing `<key>_left` columns must not crash pandas merge on `<key>`."""
+        left = pd.DataFrame({"id": [1, 2], "id_left": [10, 20], "v1": ["a", "b"]})
+        right = pd.DataFrame({"id": [2, 3], "v2": ["x", "y"]})
+        result = merge_dataframes(left, right, left_on=["id"], right_on=["id"], how="outer")
+        assert list(result.columns) == ["id", "id_left", "v1", "v2"]
+        assert result["id"].tolist() == [1, 2, 3]

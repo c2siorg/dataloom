@@ -39,6 +39,7 @@ export interface AppendResult {
   page_size?: number;
   columns: string[];
   rows: CellValue[][];
+  dtypes?: Record<string, string>;
 }
 
 const asForm = (file: File): FormData => {
