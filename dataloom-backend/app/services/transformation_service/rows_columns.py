@@ -1,6 +1,7 @@
 """Row and column edits: filter, sort, add/delete, cell edits, rename, dedupe, drop-missing, sampling and queries."""
 
 import math
+import re
 
 import pandas as pd
 from fastapi import HTTPException
@@ -114,6 +115,12 @@ def apply_filter(
     def text(col: pd.Series) -> pd.Series:
         return _match_text(col, as_displayed=as_displayed)
 
+    def contains_mask(col: pd.Series, val: str) -> pd.Series:
+        mask = text(col).str.contains(val, na=False, case=False, regex=False)
+        if pd.api.types.is_numeric_dtype(col.dtype) and "." in str(val):
+            mask |= col.map(lambda item: False if pd.isna(item) else str(item) == str(val))
+        return mask
+
     ops = {
         "=": lambda col, val: (
             df[col.notna() & (col.astype(str).str.lower() == val.lower())]
@@ -129,10 +136,8 @@ def apply_filter(
         "<": lambda col, val: df[col < val],
         ">=": lambda col, val: df[col >= val],
         "<=": lambda col, val: df[col <= val],
-        "contains": lambda col, val: df[col.notna() & text(col).str.contains(val, na=False, case=False, regex=False)],
-        "not_contains": lambda col, val: df[
-            col.isna() | ~text(col).str.contains(val, na=False, case=False, regex=False)
-        ],
+        "contains": lambda col, val: df[col.notna() & contains_mask(col, val)],
+        "not_contains": lambda col, val: df[col.isna() | ~contains_mask(col, val)],
         "starts_with": lambda col, val: df[col.notna() & text(col).str.lower().str.startswith(val.lower(), na=False)],
         "ends_with": lambda col, val: df[col.notna() & text(col).str.lower().str.endswith(val.lower(), na=False)],
         "is_empty": lambda col, _val: df[col.isna()],
@@ -482,6 +487,18 @@ def change_cell_value(
             f"Cannot store {value!r} in column '{column_name}' ({df[column_name].dtype})."
         ) from exc
 
+    if pd.api.types.is_object_dtype(col_dtype) or isinstance(col_dtype, pd.StringDtype):
+        non_null = df[column_name].dropna()
+        numeric_text = [str(item).strip() for item in non_null.tolist() if isinstance(item, str) and str(item).strip()]
+        if (
+            len(numeric_text) == len(non_null)
+            and all(re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)", text) for text in numeric_text)
+            and not any(
+                (integer_part := re.sub(r"[+-]", "", text).split(".", 1)[0]).startswith("0") and integer_part != "0"
+                for text in numeric_text
+            )
+        ):
+            df[column_name] = pd.to_numeric(df[column_name], errors="raise")
     return df
 
 
