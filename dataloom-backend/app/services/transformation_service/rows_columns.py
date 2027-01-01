@@ -114,6 +114,13 @@ def apply_filter(
     def text(col: pd.Series) -> pd.Series:
         return _match_text(col, as_displayed=as_displayed)
 
+    def contains_mask(col: pd.Series, val: str) -> pd.Series:
+        mask = text(col).str.contains(val, na=False, case=False, regex=False)
+        if pd.api.types.is_numeric_dtype(col.dtype) and "." in str(val):
+            legacy = col.map(lambda item: False if pd.isna(item) else str(item) == str(val))
+            mask |= legacy
+        return mask
+
     ops = {
         "=": lambda col, val: (
             df[col.notna() & (col.astype(str).str.lower() == val.lower())]
@@ -129,10 +136,8 @@ def apply_filter(
         "<": lambda col, val: df[col < val],
         ">=": lambda col, val: df[col >= val],
         "<=": lambda col, val: df[col <= val],
-        "contains": lambda col, val: df[col.notna() & text(col).str.contains(val, na=False, case=False, regex=False)],
-        "not_contains": lambda col, val: df[
-            col.isna() | ~text(col).str.contains(val, na=False, case=False, regex=False)
-        ],
+        "contains": lambda col, val: df[col.notna() & contains_mask(col, val)],
+        "not_contains": lambda col, val: df[col.isna() | ~contains_mask(col, val)],
         "starts_with": lambda col, val: df[col.notna() & text(col).str.lower().str.startswith(val.lower(), na=False)],
         "ends_with": lambda col, val: df[col.notna() & text(col).str.lower().str.endswith(val.lower(), na=False)],
         "is_empty": lambda col, _val: df[col.isna()],
