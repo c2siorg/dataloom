@@ -162,7 +162,7 @@ class TestRoundTrip:
         save_table_safe(df, path)
         result = read_table_safe(path)
 
-        assert result["val"].iloc[:2].tolist() == ["10", "oops"]
+        assert result["val"].iloc[:2].tolist() == [10, "oops"]
         assert pd.isna(result["val"].iloc[2])
         assert pd.isna(result["val"].iloc[3])
         assert result["city"].iloc[0] == "NYC"

@@ -322,7 +322,6 @@ _MIXED_VALUE_PREFIX = "__dataloom_mixed_v1__:"
 
 
 def _encode_mixed_value(value) -> str | None:
-    """Encode a scalar with its type so a mixed object column can round-trip."""
     if value is None or value is pd.NA or value is pd.NaT:
         return None
     if isinstance(value, np.generic):
@@ -330,7 +329,7 @@ def _encode_mixed_value(value) -> str | None:
     if isinstance(value, pd.Timedelta):
         kind, encoded = "timedelta", int(value.value)
     elif isinstance(value, pd.Timestamp):
-        kind, encoded = "timestamp", value.isoformat()
+        kind, encoded = "timestamp", value.isoformat(timespec="nanoseconds")
     elif isinstance(value, bool):
         kind, encoded = "bool", value
     elif isinstance(value, int):
@@ -351,7 +350,6 @@ def _encode_mixed_value(value) -> str | None:
 
 
 def _decode_mixed_value(value):
-    """Decode a tagged mixed-column value written by :func:`_write_parquet`."""
     if not isinstance(value, str) or not value.startswith(_MIXED_VALUE_PREFIX):
         return value
     encoded = json.loads(value[len(_MIXED_VALUE_PREFIX) :])
@@ -406,6 +404,18 @@ def _write_parquet(df: pd.DataFrame, path: Path, *_ignored) -> None:
         metadata = dict(table.schema.metadata or {})
         metadata[_MIXED_COLUMN_METADATA_KEY] = json.dumps(coerced_columns).encode()
         pq.write_table(table.replace_schema_metadata(metadata), path)
+
+
+def write_plain_parquet(df: pd.DataFrame, path: Path) -> None:
+    """Write a public Parquet export without internal mixed-value tags."""
+    plain = df.copy()
+    for column in plain.select_dtypes(include="object").columns:
+        try:
+            pa.array(plain[column], from_pandas=True)
+        except (pa.ArrowException, TypeError, ValueError):
+            series = plain[column]
+            plain[column] = series.astype(str).where(series.notna(), None).astype(object)
+    plain.to_parquet(path, index=False)
 
 
 _FORMATS: dict[str, FileFormat] = {

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import uuid
 
+import pandas as pd
 import pytest
 
 from app import models
@@ -872,7 +873,17 @@ class TestMergeAtomicityLocksAndSummary:
 
         def _fail_commit():
             staged = [path for path in versions_dir.glob("*") if path.is_file()]
-            saw_merged_working_copy.append(any("order_id" in path.read_text(encoding="utf-8") for path in staged))
+            saw_merged_working_copy.append(
+                any(
+                    "order_id"
+                    in (
+                        pd.read_parquet(path).columns
+                        if path.suffix.lower() == ".parquet"
+                        else path.read_text(encoding="utf-8")
+                    )
+                    for path in staged
+                )
+            )
             raise RuntimeError("simulated db commit failure")
 
         monkeypatch.setattr(db, "commit", _fail_commit)

@@ -485,17 +485,12 @@ def change_cell_value(
 
     if pd.api.types.is_object_dtype(col_dtype) or isinstance(col_dtype, pd.StringDtype):
         non_null = df[column_name].dropna()
-        numeric_text = [
-            str(item).strip()
-            for item in non_null.tolist()
-            if isinstance(item, str) and str(item).strip()
-        ]
+        numeric_text = [str(item).strip() for item in non_null.tolist() if isinstance(item, str) and str(item).strip()]
         if (
             len(numeric_text) == len(non_null)
             and all(re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)", text) for text in numeric_text)
             and not any(
-                (integer_part := re.sub(r"[+-]", "", text).split(".", 1)[0]).startswith("0")
-                and integer_part != "0"
+                (integer_part := re.sub(r"[+-]", "", text).split(".", 1)[0]).startswith("0") and integer_part != "0"
                 for text in numeric_text
             )
         ):
